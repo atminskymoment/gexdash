@@ -178,7 +178,8 @@ the dealer levels in the middle, exposure by strike beside them.
     below.
 
 Hover the price chart for the crosshair and readout. Scroll over it to zoom,
-drag to pan, and use **−**, **+** and **⤢** (fit) above it.
+drag to pan, and use **−**, **+** and **⤢** (fit) above it. The price axis
+scales too: [see the Chart view](#price-scale).
 
 ![Crosshair and readout over the price chart](images/terminal-price-panel.png)
 
@@ -230,8 +231,9 @@ option chain.
 3. **Layers.** SMMA 20/50/100/200, EMA 9, Bollinger 20/2 and 20/3, ranges,
    levels, volume profile, signals, Supertrend and Moon/Sun each toggle on and
    off.
-4. **Zoom.** **−**, **+** and **⤢** (fit). The mouse wheel zooms over the
-   price pane; drag to pan.
+4. **Zoom.** **−**, **+** and **⤢** (fit time and price). The mouse wheel
+   zooms over the price pane; drag to pan. **↕−**, **↕+** and **Auto** scale
+   the price axis ([below](#price-scale)).
 5. **Legend.** Open, high, low, close and change for the bar under the
    cursor, and the value of every visible line.
 6. **Signals.** BUY, ADD, TRIM and SELL follow one position at a time.
@@ -241,8 +243,27 @@ option chain.
    multiplier 3). Its own Buy and Sell mark each flip.
 9. **3-month and 52-week** highs and lows.
 10. **Volume profile** over the range shown, with its point of control (PoC).
+    It has its own strip against the price axis, at least 10 empty bars clear
+    of the newest bar (or Moon/Sun date), so it never covers the candles.
 11. **Price tags** for the last price and every line, colour-matched.
 12. **Lower panes**, continued below.
+
+### Price scale
+
+Both price charts, the Terminal's and this one, let you stretch or squeeze
+the price axis, as on TradingView:
+
+- **Drag the price axis** (the cursor turns to ↕): up expands the scale,
+  so candles grow taller; down shrinks it. The wheel over the axis does the
+  same.
+- With the scale set, **dragging the chart pans in price** as well as time.
+- **Double-click the price axis**, or press **Auto**, to fit the bars again.
+  **⤢** fits both time and price.
+- **↕−** and **↕+** shrink and expand by a step.
+
+A set scale is kept while the chart refreshes and while you pan, and dropped
+when you change the symbol, range or bar size. Levels outside it are pinned
+to the edge with an arrow, as any off-scale level is.
 
 Every signal follows a written rule, listed under the chart in *How the
 signals are defined*, so any mark can be checked by hand:
@@ -309,7 +330,8 @@ of the price pane at each change.
 ## 7. Drawing on the charts
 
 Both price charts, the Terminal's and the Chart view's, have a drawing
-toolbar down their left side. A drawing belongs to its symbol, not to the
+toolbar down their left side. Each group opens a menu of its tools, each
+with an icon sketching what it draws. A drawing belongs to its symbol, not to the
 chart: draw on QQQ in the Chart view and it is on QQQ in the Terminal too, at
 any bar size. Drawings are kept in this browser. A point outside the bars a
 chart has loaded (a drawing from a 1Y chart viewed on 3M, or one past the

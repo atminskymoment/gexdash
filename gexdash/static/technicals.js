@@ -71,6 +71,10 @@ const techRollsAdjustable = (sym) => TECH_FULL_SESSION.has(sym) ||
  *  slots shrinks to ~30px on a year of dailies, and the boxes then cover the
  *  newest candle -- the one read most. */
 const TECH_RIGHT_PAD_PX = 112;
+/** Empty bar slots always kept between the last slot (candle, or Moon/Sun
+ *  date) and the volume profile, which has its own zone at the right edge:
+ *  drawn over the newest bars, it hid the ones read most. */
+const TECH_PROFILE_GAP_BARS = 10;
 /** The timer ticks at the intraday cadence; daily and weekly charts reload on
  *  every other tick. The server's caps carry the same two numbers. */
 const TECH_TICK_MS = 30_000;
@@ -92,6 +96,11 @@ const tech = {
   // Pan state. Lives here, not in a listener closure: every pan step
   // re-renders the SVG, and the replacement must carry on the same drag.
   drag: null,
+  // Price scale: null fits the visible bars (auto); [lo, hi] is a range the
+  // reader set by dragging the price axis or with the scale buttons. Kept
+  // through refreshes and pans of the same series, dropped for a new one.
+  yRange: null,
+  ydrag: null,             // a price-axis drag in progress
   geom: null,
   timer: null,
   seq: 0,
@@ -231,6 +240,42 @@ function techLines(values, lo, hi, x, y, attrs) {
  *  chart_session, chart_adjust) first, then localStorage, then defaults --
  *  builds the symbol and layer buttons and binds every control. Fetches
  *  nothing: setView() does that when the Chart view is mounted. */
+/* ------------------------------------------------------- price scale */
+
+/** A price range scaled about its middle: `factor` above 1 shrinks the
+ *  chart (more prices on screen), below 1 expands it. The half-range is
+ *  kept between a millionth and fifty times the midpoint, so no drag can
+ *  collapse it to a line or run it off to infinity. Shared with the
+ *  Terminal chart. */
+function techScaleRange(lo, hi, factor) {
+  const mid = (lo + hi) / 2;
+  const ref = Math.abs(mid) || Math.abs(hi - lo) || 1;
+  const half = Math.min(Math.max(((hi - lo) / 2) * factor, ref * 1e-6), ref * 50);
+  return [mid - half, mid + half];
+}
+
+/** Scale factor for a drag of `dy` px on a price axis: down (positive)
+ *  shrinks, up expands, about 2x per 115px. */
+const techAxisFactor = (dy) => Math.exp(dy * 0.006);
+
+/** Slot width for `n` slots across `innerW`, leaving at least `basePad` px
+ *  empty on the right. With a right-hand zone of `zoneW` px (the volume
+ *  profile), the slots also stop `gap` slot widths short of it. */
+function techBarWidth(innerW, n, basePad, zoneW = 0, gap = 0) {
+  const plain = (innerW - basePad) / n;
+  if (!zoneW || basePad - zoneW >= gap * plain) return plain;
+  return (innerW - zoneW) / (n + gap);
+}
+
+/** Scale the Chart view's price axis by `factor` about the middle of what is
+ *  on screen (the scale buttons). */
+function techScaleY(factor) {
+  const p = tech.geom?.panes?.price;
+  if (!p) return;
+  tech.yRange = techScaleRange(p.lo, p.hi, factor);
+  renderTechnicals();
+}
+
 function initTechnicals() {
   const q = new URLSearchParams(location.search);
   // Interval keys are case-sensitive: "1m" is a minute, "1M" a month range.
@@ -303,7 +348,10 @@ function initTechnicals() {
     }));
   $("tech-zoom-in").addEventListener("click", () => techZoomBy(1 / 1.5));
   $("tech-zoom-out").addEventListener("click", () => techZoomBy(1.5));
-  $("tech-zoom-reset").addEventListener("click", () => { tech.zoom = null; renderTechnicals(); });
+  $("tech-zoom-reset").addEventListener("click", () => { tech.zoom = null; tech.yRange = null; renderTechnicals(); });
+  $("tech-yshrink").addEventListener("click", () => techScaleY(1.25));
+  $("tech-yexpand").addEventListener("click", () => techScaleY(0.8));
+  $("tech-yauto").addEventListener("click", () => { tech.yRange = null; renderTechnicals(); });
   techSyncControls();
   // Drawing tools: listeners on the stable host, so they outlive each render's SVG.
   drawInit("tech", $("tech-chart"));
@@ -448,7 +496,7 @@ async function loadTechnicals() {
     prev.range === body.range && prev.interval === body.interval && prev.session === body.session &&
     prev.adjusted === body.adjusted;
   tech.data = { ...body, symbol: body.symbol || tech.symbol };
-  if (!same) tech.zoom = null;
+  if (!same) { tech.zoom = null; tech.yRange = null; }
   if (state.view === "chart") renderTechnicals();
 }
 
@@ -570,7 +618,11 @@ function renderTechnicals() {
   const axisTop = top - TECH_GAP + 2;
   const H = axisTop + TECH_AXIS_H;
 
-  const bw = (innerW - Math.min(TECH_RIGHT_PAD_PX, innerW * 0.25)) / n;
+  // The volume profile gets its own zone at the right edge, and the slots
+  // stop TECH_PROFILE_GAP_BARS short of it (techBarWidth).
+  const profileOn = !!(tech.layers.profile && d.profile);
+  const profileW = profileOn ? Math.round(Math.min(Math.max(innerW * 0.14, 56), 160)) : 0;
+  const bw = techBarWidth(innerW, n, Math.min(TECH_RIGHT_PAD_PX, innerW * 0.25), profileW, TECH_PROFILE_GAP_BARS);
   // Full-series index -> x. Everything (signals, boxes) is indexed this way.
   const x = (i) => padL + (i - lo + 0.5) * bw;
   const body = Math.max(1, Math.min(bw * 0.64, 11));
@@ -628,10 +680,19 @@ function renderTechnicals() {
   // Headroom for the signal markers above highs and below lows.
   const headroom = (yHi - yLo) * 0.09 || 1;
   yLo -= headroom; yHi += headroom;
+  // A price scale the reader set replaces the fitted one; levels outside it
+  // are pinned to the edge like any other off-scale level.
+  if (tech.yRange) {
+    [yLo, yHi] = tech.yRange;
+    levels.forEach((l) => { l.off = l.price > yHi ? "up" : l.price < yLo ? "down" : undefined; });
+  }
   const py = (v) => pBot - ((v - yLo) / (yHi - yLo)) * (pBot - pTop);
 
   const step = techStep(yHi - yLo, 8);
   const priceTicks = [];
+  // Where the price pane's markup starts: with a set scale it is clipped to
+  // the pane, so expanded candles never run into the volume pane.
+  const priceStart = parts.length;
   // Ticks by integer multiple, not by accumulating `step`: repeated addition
   // drifts, and a tick that should be 0 comes out as -1e-15 and prints "-0.00".
   for (let k = Math.ceil(yLo / step); k * step <= yHi; k++) priceTicks.push(Math.abs(k) < 1e-9 ? 0 : k * step);
@@ -643,9 +704,9 @@ function renderTechnicals() {
     const pr = d.profile;
     const tot = pr.up.map((u, k) => u + pr.down[k]);
     const mx = Math.max(...tot) || 1;
-    const maxW = innerW * 0.2;
-    // Anchored at the last bar, not the axis, when future dates fill the right.
-    const edge = hi > total ? x(total - 1) + bw / 2 : right;
+    // Its own zone against the axis, clear of every slot (techBarWidth).
+    const maxW = profileW;
+    const edge = right;
     for (let k = 0; k < tot.length; k++) {
       const yTop = py(pr.edges[k + 1]), yBot = py(pr.edges[k]);
       const h = Math.max(yBot - yTop - 1, 0.6);
@@ -844,6 +905,11 @@ function renderTechnicals() {
     parts.push(`<text class="level-edge" fill="${l.colour}" x="${right - 4}" y="${ty}" text-anchor="end">${up ? "▲" : "▼"} ${esc(l.label)} ${techPx(l.price)}</text>`);
   });
 
+  if (tech.yRange) {
+    parts.splice(priceStart, 0, `<g clip-path="url(#tech-price-clip)">`);
+    parts.push("</g>");
+  }
+
   /* ---------------- volume pane ---------------- */
   const vp = panes.volume;
   let vmax = 0;
@@ -970,6 +1036,8 @@ function renderTechnicals() {
   /* ---------------- hit area + crosshair ---------------- */
   parts.push(`<rect class="hit" x="${padL}" y="${pp.top}" width="${innerW}" height="${axisTop - pp.top}"/>`);
   parts.push(...tagsOut);
+  // The price axis takes drags (scale), the wheel and a double-click (auto).
+  parts.push(`<rect class="y-gutter" x="${right}" y="${pTop}" width="${padR}" height="${pBot - pTop}"><title>Drag up to expand the price scale, down to shrink it; double-click for auto</title></rect>`);
   parts.push(`<g class="txhair" data-txhair style="display:none">
     <line data-tv y1="${pp.top}" y2="${axisTop}"/>
     <line data-th x1="${padL}" x2="${right}"/>
@@ -977,7 +1045,9 @@ function renderTechnicals() {
     <g data-tdate><rect height="15" rx="2"/><text text-anchor="middle"></text></g>
   </g>`);
 
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(d.symbol)} technical chart">${parts.join("")}</svg>`;
+  const defs = `<defs><clipPath id="tech-price-clip"><rect x="0" y="${pTop}" width="${W}" height="${pBot - pTop}"/></clipPath></defs>`;
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(d.symbol)} technical chart">${defs}${parts.join("")}</svg>`;
+  $("tech-yauto").setAttribute("aria-pressed", String(!tech.yRange));
   const svg = host.querySelector("svg");
 
   // `total` is every slot, future dates included, because pan and zoom
@@ -1253,34 +1323,71 @@ function techPaneTitles(d, i, latest) {
 /* ------------------------------------------------------------ crosshair */
 
 /** Pointer and wheel handlers for one chart SVG, attached on every render
- *  as each render replaces it. A drag past 3px pans, hover draws the
- *  crosshair, and the wheel zooms over the price pane only. Pan state is on
- *  tech.drag, not in a closure, so a drag carries on across the re-render. */
+ *  as each render replaces it. A drag past 3px pans (in price too, once the
+ *  price scale is set), hover draws the crosshair, and the wheel zooms over
+ *  the price pane only. On the price axis a vertical drag or the wheel
+ *  scales prices and a double-click returns to auto. Drag state is on
+ *  tech.drag / tech.ydrag, not in a closure, so a drag carries on across the
+ *  re-render. */
 function techAttach(svg) {
+  /** The pointer in SVG units, and SVG units per client pixel. */
+  const at = (ev) => {
+    const g = tech.geom, r = svg.getBoundingClientRect();
+    return { x: ((ev.clientX - r.left) / r.width) * g.W, y: ((ev.clientY - r.top) / r.height) * g.H, k: g.H / r.height };
+  };
+  const inPrice = (p) => p.y >= tech.geom.panes.price.top && p.y <= tech.geom.panes.price.bottom;
+  const onAxis = (p) => p.x > tech.geom.right && inPrice(p);
+
   svg.addEventListener("pointerdown", (ev) => {
     const g = tech.geom;
     if (!g) return;
-    tech.drag = { x: ev.clientX, lo: g.lo, hi: g.hi, moved: false };
+    const p = at(ev);
+    const price = g.panes.price;
+    // On the price axis: scale it, about the middle of what is on screen.
+    if (onAxis(p)) {
+      tech.ydrag = { y: ev.clientY, lo: price.lo, hi: price.hi, k: p.k };
+      ev.preventDefault();
+      return;
+    }
+    tech.drag = { x: ev.clientX, y: ev.clientY, lo: g.lo, hi: g.hi, moved: false,
+                  ylo: price.lo, yhi: price.hi, k: p.k, price: inPrice(p) };
   });
   svg.addEventListener("pointermove", (ev) => {
     tech.xhair = { x: ev.clientX, y: ev.clientY };
     const g = tech.geom;
+    if (tech.ydrag && g) {
+      if (!(ev.buttons & 1)) { tech.ydrag = null; }
+      else {
+        const dy = (ev.clientY - tech.ydrag.y) * tech.ydrag.k;
+        tech.yRange = techScaleRange(tech.ydrag.lo, tech.ydrag.hi, techAxisFactor(dy));
+        renderTechnicals();
+        return;
+      }
+    }
     if (tech.drag && g) {
-      const dx = ev.clientX - tech.drag.x;
-      if (Math.abs(dx) > 3) tech.drag.moved = true;
+      const dx = ev.clientX - tech.drag.x, dy = ev.clientY - tech.drag.y;
+      // With a set price scale the drag pans in price too; on auto it is
+      // horizontal only, as before.
+      const vertical = !!tech.yRange && tech.drag.price;
+      if (Math.abs(dx) > 3 || (vertical && Math.abs(dy) > 3)) tech.drag.moved = true;
       if (tech.drag.moved) {
         const r = svg.getBoundingClientRect();
         const span = tech.drag.hi - tech.drag.lo;
         const barsPerPx = span / (g.innerW * (r.width / g.W));
         const nlo = Math.min(Math.max(tech.drag.lo - dx * barsPerPx, 0), g.total - span);
         tech.zoom = span >= g.total ? null : [nlo, nlo + span];
+        if (vertical) {
+          const price = g.panes.price;
+          const shift = dy * tech.drag.k * (tech.drag.yhi - tech.drag.ylo) / (price.bottom - price.top);
+          tech.yRange = [tech.drag.ylo + shift, tech.drag.yhi + shift];
+        }
         renderTechnicals();
         return;
       }
     }
     techDrawCrosshair(svg, ev.clientX, ev.clientY);
   });
-  const stop = () => { tech.drag = null; };
+  const stop = () => { tech.drag = null; tech.ydrag = null; };
   svg.addEventListener("pointerup", stop);
   svg.addEventListener("pointercancel", stop);
   svg.addEventListener("pointerleave", () => {
@@ -1292,17 +1399,24 @@ function techAttach(svg) {
     tech.xhair = null;
     techHideCrosshair();
   });
+  svg.addEventListener("dblclick", (ev) => {
+    if (tech.geom && onAxis(at(ev)) && tech.yRange) { tech.yRange = null; renderTechnicals(); }
+  });
   svg.addEventListener("wheel", (ev) => {
     const g = tech.geom;
     if (!g) return;
-    const r = svg.getBoundingClientRect();
+    const p = at(ev);
     // Zoom only over the price pane. The chart is ~900px tall; capturing the
     // wheel across every pane would leave the page nearly unscrollable.
-    const pyv = ((ev.clientY - r.top) / r.height) * g.H;
-    if (pyv < g.panes.price.top || pyv > g.panes.price.bottom) return;
+    if (!inPrice(p)) return;
     ev.preventDefault();
-    const px = ((ev.clientX - r.left) / r.width) * g.W;
-    const anchor = Math.min(Math.max(g.lo + (px - g.padL) / g.bw, g.lo), g.hi);
+    // Over the price axis the wheel scales prices, not time.
+    if (p.x > g.right) {
+      tech.yRange = techScaleRange(g.panes.price.lo, g.panes.price.hi, ev.deltaY > 0 ? 1.1 : 1 / 1.1);
+      renderTechnicals();
+      return;
+    }
+    const anchor = Math.min(Math.max(g.lo + (p.x - g.padL) / g.bw, g.lo), g.hi);
     const factor = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
     const span = Math.min(Math.max((g.hi - g.lo) * factor, 10), g.total);
     const frac = (anchor - g.lo) / Math.max(g.hi - g.lo, 1);

@@ -243,8 +243,14 @@ option chain.
    multiplier 3). Its own Buy and Sell mark each flip.
 9. **3-month and 52-week** highs and lows.
 10. **Volume profile** over the range shown, with its point of control (PoC).
-    It has its own strip against the price axis, at least 10 empty bars clear
-    of the newest bar (or Moon/Sun date), so it never covers the candles.
+    It has its own strip against the price axis. **Profile gap** in the
+    toolbar sets how many bars sit between it and the newest bar (or Moon/Sun
+    date), from −10 to +10. The default, 10, keeps at least 10 empty bars, so
+    the profile never covers the candles. At 0 it starts right after the
+    newest bar. Below 0 the newest bars run under it: −5 puts the last five
+    behind the profile. The candles never run past the price axis, so on a
+    short series a strong negative gap stops where the strip ends. The field
+    shows only while Profile is on, and the setting is remembered.
 11. **Price tags** for the last price and every line, colour-matched.
 12. **Lower panes**, continued below.
 

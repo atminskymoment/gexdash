@@ -71,10 +71,24 @@ const techRollsAdjustable = (sym) => TECH_FULL_SESSION.has(sym) ||
  *  slots shrinks to ~30px on a year of dailies, and the boxes then cover the
  *  newest candle -- the one read most. */
 const TECH_RIGHT_PAD_PX = 112;
-/** Empty bar slots always kept between the last slot (candle, or Moon/Sun
- *  date) and the volume profile, which has its own zone at the right edge:
- *  drawn over the newest bars, it hid the ones read most. */
+/** Bar slots between the last slot (candle, or Moon/Sun date) and the
+ *  volume profile, which has its own zone at the right edge: the default of
+ *  the toolbar's Profile gap (chart_profile_gap). Drawn over the newest bars,
+ *  the profile hid the ones read most, so the default keeps 10 clear. The
+ *  setting runs from TECH_PROFILE_GAP_MIN to TECH_PROFILE_GAP_MAX: a positive
+ *  gap keeps at least that many slots clear, a negative one runs the newest
+ *  bars under the profile (techBarWidth). */
 const TECH_PROFILE_GAP_BARS = 10;
+const TECH_PROFILE_GAP_MIN = -10;
+const TECH_PROFILE_GAP_MAX = 10;
+
+/** A Profile gap setting (typed, stored or from the URL) as whole bars,
+ *  clamped to -10..10; anything that is not a whole number is the default. */
+function techProfileGap(raw) {
+  const t = String(raw ?? "").trim();
+  if (!/^[+-]?\d+$/.test(t)) return TECH_PROFILE_GAP_BARS;
+  return Math.min(Math.max(Number(t), TECH_PROFILE_GAP_MIN), TECH_PROFILE_GAP_MAX) + 0;   // + 0: never -0
+}
 /** The timer ticks at the intraday cadence; daily and weekly charts reload on
  *  every other tick. The server's caps carry the same two numbers. */
 const TECH_TICK_MS = 30_000;
@@ -86,6 +100,7 @@ const tech = {
   interval: "1D",
   session: "rth",          // ETFs only: "rth" | "eth"
   adjust: true,            // futures only: adjust for contract changes
+  profileGap: TECH_PROFILE_GAP_BARS,   // bars between the newest slot and the volume profile, -10..10
   caps: null,              // from the server: intervals, their ranges, sessions
   loadedAt: 0,
   data: null,
@@ -260,11 +275,17 @@ const techAxisFactor = (dy) => Math.exp(dy * 0.006);
 
 /** Slot width for `n` slots across `innerW`, leaving at least `basePad` px
  *  empty on the right. With a right-hand zone of `zoneW` px (the volume
- *  profile), the slots also stop `gap` slot widths short of it. */
+ *  profile), a positive `gap` also stops the slots at least `gap` slot
+ *  widths short of it (the base pad can leave more on a narrow chart: it is
+ *  the room the level labels need). A negative `gap` runs the newest -gap
+ *  slots into the zone, under the profile, but never past the axis: on a
+ *  short series the zone holds fewer slots than that. */
 function techBarWidth(innerW, n, basePad, zoneW = 0, gap = 0) {
   const plain = (innerW - basePad) / n;
-  if (!zoneW || basePad - zoneW >= gap * plain) return plain;
-  return (innerW - zoneW) / (n + gap);
+  if (!zoneW) return plain;
+  if (gap >= 0) return basePad - zoneW >= gap * plain ? plain : (innerW - zoneW) / (n + gap);
+  const under = n + gap > 0 ? (innerW - zoneW) / (n + gap) : Infinity;
+  return Math.min(under, innerW / n);
 }
 
 /** Scale the Chart view's price axis by `factor` about the middle of what is
@@ -292,6 +313,7 @@ function initTechnicals() {
   tech.session = read("chart_session", "rth", (v) => v === "rth" || v === "eth");
   tech.adjust = read("chart_adjust", "on", (v) => v === "on" || v === "off") === "on";
   tech.layers.astro = read("chart_astro", "off", (v) => v === "on" || v === "off") === "on";
+  tech.profileGap = techProfileGap(read("chart_profile_gap", "", (v) => /^[+-]?\d+$/.test(v.trim())));
 
   $("tech-symbols").innerHTML = TECH_SYMBOLS
     .map((s) => `<button role="tab" data-sym="${s}">${s}</button>`).join("");
@@ -346,6 +368,23 @@ function initTechnicals() {
       }
       renderTechnicals();
     }));
+  // Profile gap: redrawn as the value steps; a half-typed "-" waits, and
+  // leaving the field shows the value actually used (clamped to -10..10).
+  const gapIn = $("tech-profile-gap");
+  const setGap = (e) => {
+    if (!/^[+-]?\d+$/.test(gapIn.value.trim())) {
+      if (e.type === "change") gapIn.value = String(tech.profileGap);
+      return;
+    }
+    const g = techProfileGap(gapIn.value);
+    if (e.type === "change") gapIn.value = String(g);
+    if (g === tech.profileGap) return;
+    tech.profileGap = g;
+    techRemember("chart_profile_gap", String(g));
+    renderTechnicals();
+  };
+  gapIn.addEventListener("input", setGap);
+  gapIn.addEventListener("change", setGap);
   $("tech-zoom-in").addEventListener("click", () => techZoomBy(1 / 1.5));
   $("tech-zoom-out").addEventListener("click", () => techZoomBy(1.5));
   $("tech-zoom-reset").addEventListener("click", () => { tech.zoom = null; tech.yRange = null; renderTechnicals(); });
@@ -395,6 +434,10 @@ function techSyncControls() {
     b.setAttribute("aria-selected", String(b.dataset.sym === tech.symbol)));
   $("tech-layers").querySelectorAll("button").forEach((b) =>
     b.setAttribute("aria-pressed", String(!!tech.layers[b.dataset.layer])));
+  // The gap means something only while the profile is drawn.
+  $("tech-profile-gap-field").hidden = !tech.layers.profile;
+  const gapIn = $("tech-profile-gap");
+  if (document.activeElement !== gapIn) gapIn.value = String(tech.profileGap);
   const caps = techCaps();
   const iv = techIntervalCaps(tech.interval);
   // Until the server has answered once, show just the current choices.
@@ -619,10 +662,11 @@ function renderTechnicals() {
   const H = axisTop + TECH_AXIS_H;
 
   // The volume profile gets its own zone at the right edge, and the slots
-  // stop TECH_PROFILE_GAP_BARS short of it (techBarWidth).
+  // stop the Profile gap's bars short of it, or run under it when the gap is
+  // negative (techBarWidth).
   const profileOn = !!(tech.layers.profile && d.profile);
   const profileW = profileOn ? Math.round(Math.min(Math.max(innerW * 0.14, 56), 160)) : 0;
-  const bw = techBarWidth(innerW, n, Math.min(TECH_RIGHT_PAD_PX, innerW * 0.25), profileW, TECH_PROFILE_GAP_BARS);
+  const bw = techBarWidth(innerW, n, Math.min(TECH_RIGHT_PAD_PX, innerW * 0.25), profileW, tech.profileGap);
   // Full-series index -> x. Everything (signals, boxes) is indexed this way.
   const x = (i) => padL + (i - lo + 0.5) * bw;
   const body = Math.max(1, Math.min(bw * 0.64, 11));
@@ -704,7 +748,8 @@ function renderTechnicals() {
     const pr = d.profile;
     const tot = pr.up.map((u, k) => u + pr.down[k]);
     const mx = Math.max(...tot) || 1;
-    // Its own zone against the axis, clear of every slot (techBarWidth).
+    // Its own zone against the axis: clear of the slots, or over the newest
+    // ones with a negative Profile gap (techBarWidth).
     const maxW = profileW;
     const edge = right;
     for (let k = 0; k < tot.length; k++) {

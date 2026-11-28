@@ -307,6 +307,10 @@
         title="Adjust for contract changes, as thinkorswim does: shift prices before each quarterly roll so the last close meets the first open after it">Adjust rolls</button>
       <span class="grow"></span>
       <div class="seg" id="tech-layers" role="group" aria-label="Chart layers"></div>
+      <label class="csel csel-num" id="tech-profile-gap-field"
+        title="Bars between the newest candle and the volume profile: 1 to 10 keeps at least that many empty bars, 0 puts the profile right after the newest bar, -1 to -10 runs the newest bars under it">
+        <span>Profile gap</span><input type="number" id="tech-profile-gap" min="-10" max="10" step="1" value="10"
+          inputmode="numeric" aria-label="Bars between the newest candle and the volume profile, -10 to 10"></label>
       <div class="seg">
         <button id="tech-zoom-out" title="Zoom out">−</button>
         <button id="tech-zoom-in" title="Zoom in">+</button>

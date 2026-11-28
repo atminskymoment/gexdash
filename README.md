@@ -351,8 +351,9 @@ from December 2022. Before that the step was too small to locate, and the
 note counts how many of the rolls shown fall in that period. The legend and every pane title follow the cursor; the legend has a
 strip of its own above the plot, so it never covers a candle. The wheel zooms
 over the price pane only, so the page still scrolls over the panes below it.
-The volume profile has a strip of its own too, against the axis and at least
-10 empty bars clear of the newest one. On both price charts the price axis
+The volume profile has a strip of its own too, against the axis. **Profile gap**
+(−10 to +10, default 10) sets the bars between it and the newest one; below 0
+the newest bars run under it. On both price charts the price axis
 scales: drag it, or use the wheel over it or **↕−/↕+**; with the scale set a
 drag pans in price; a double-click or **Auto** fits the bars again.
 Signal markers that would collide move up to two slots away from their bar,

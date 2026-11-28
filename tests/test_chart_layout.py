@@ -1,8 +1,9 @@
 """Price-chart layout helpers in static/technicals.js, run under node.
 
 Two things a screenshot shows going wrong and nothing else catches: the
-volume profile drawn over the newest candles, and a price-scale drag that
-collapses the axis or runs it off to infinity.
+volume profile at another distance from the newest candle than its Profile
+gap setting says (-10 to +10 bars), and a price-scale drag that collapses
+the axis or runs it off to infinity.
 """
 
 from __future__ import annotations
@@ -30,24 +31,61 @@ const near = (got, want, what, tol = 1e-9) => {
     assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr or r.stdout
 
 
-def test_volume_profile_keeps_ten_bars_clear_of_the_data():
+def test_volume_profile_gap_is_kept_for_every_setting_from_minus_ten_to_ten():
     run_js("""
-for (const innerW of [400, 700, 900, 1400, 2200]) {
-  for (const n of [5, 22, 63, 252, 1000, 2500]) {
+const layouts = [];
+for (const innerW of [400, 700, 900, 1400, 2200])
+  for (const n of [5, 22, 63, 252, 1000, 2500]) layouts.push([innerW, n]);
+for (let gap = -10; gap <= 10; gap++) {
+  for (const [innerW, n] of layouts) {
     const pad = Math.min(TECH_RIGHT_PAD_PX, innerW * 0.25);
     const zone = Math.round(Math.min(Math.max(innerW * 0.14, 56), 160));
-    const bw = techBarWidth(innerW, n, pad, zone, TECH_PROFILE_GAP_BARS);
+    const bw = techBarWidth(innerW, n, pad, zone, gap);
+    const at = `gap ${gap}, innerW ${innerW}, n ${n}`;
+    if (!(bw > 0) || !Number.isFinite(bw)) throw new Error(`${at}: bar width ${bw}`);
     const free = innerW - n * bw;                 // right of the last slot
-    if (free - zone < TECH_PROFILE_GAP_BARS * bw - 1e-9)
-      throw new Error(`innerW ${innerW}, n ${n}: ${((free - zone) / bw).toFixed(2)} bars between data and profile`);
-    if (free < pad - 1e-9) throw new Error(`innerW ${innerW}, n ${n}: less than the base right pad`);
-    if (!(bw > 0)) throw new Error("bar width must stay positive");
+    const clear = (free - zone) / bw;             // bar slots between the data and the profile
+    if (free < -1e-9) throw new Error(`${at}: the bars run past the price axis`);
+    if (gap >= 0) {
+      // At least `gap` slots clear, and never less than the base right pad.
+      if (clear < gap - 1e-9) throw new Error(`${at}: ${clear.toFixed(2)} bars clear`);
+      if (free < pad - 1e-9) throw new Error(`${at}: less than the base right pad`);
+    } else {
+      // The newest -gap slots run under the profile, unless that would take them past the axis.
+      const want = Math.min(-gap, (zone / innerW) * n);
+      near(-clear, want, `${at}: bars under the profile`, 1e-6);
+    }
   }
 }
-if (TECH_PROFILE_GAP_BARS < 10) throw new Error("the gap is at least 10 bars");
-// No profile: the plain layout, unchanged.
+// The default keeps the 10 clear bars the chart always had.
+if (TECH_PROFILE_GAP_BARS !== 10) throw new Error("the default gap is 10 bars");
+// More gap, narrower bars; a negative gap widens them.
+if (!(techBarWidth(1400, 252, 112, 160, 10) < techBarWidth(1400, 252, 112, 160, 0))) throw new Error("gap 10 vs 0");
+if (!(techBarWidth(1400, 252, 112, 160, -10) > techBarWidth(1400, 252, 112, 160, 0))) throw new Error("gap -10 vs 0");
+// No profile: the plain layout, whatever the gap.
 near(techBarWidth(900, 100, 112), (900 - 112) / 100, "plain width");
+near(techBarWidth(900, 100, 112, 0, -10), (900 - 112) / 100, "plain width, negative gap");
 """)
+
+
+def test_profile_gap_setting_is_a_whole_number_from_minus_ten_to_ten():
+    run_js("""
+const cases = [["10", 10], ["0", 0], ["-10", -10], ["+3", 3], [" -4 ", -4], ["15", 10], ["-99", -10],
+               ["", 10], ["abc", 10], ["2.5", 10], [null, 10], [undefined, 10], [7, 7], [-12, -10]];
+for (const [raw, want] of cases) near(techProfileGap(raw), want, `techProfileGap(${JSON.stringify(raw)})`);
+if (!Object.is(techProfileGap("-0"), 0)) throw new Error("-0 reads as 0");
+""")
+
+
+def test_chart_toolbar_has_the_profile_gap_field():
+    html = (STATIC / "index.html").read_text()
+    at = html.index('id="tech-profile-gap"')
+    field = html[html.rindex("<input", 0, at):]
+    field = field[:field.index(">")]
+    for attr in ('type="number"', 'min="-10"', 'max="10"', 'step="1"', "aria-label="):
+        assert attr in field, attr
+    js = (STATIC / "technicals.js").read_text()
+    assert 'techRemember("chart_profile_gap"' in js and 'read("chart_profile_gap"' in js
 
 
 def test_price_scale_range_scales_about_its_middle_and_is_clamped():

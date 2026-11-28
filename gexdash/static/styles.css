@@ -393,6 +393,13 @@ a { color: var(--series-call); }
 }
 .tb-field select:focus-visible, .csel select:focus-visible { outline: none; }
 .tb-field:has(select:focus-visible), .csel:has(select:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A number in the same field: the chart's Profile gap. */
+.csel-num input {
+  width: 52px; height: 30px; border: 0; box-shadow: none; background: transparent; padding: 0 4px 0 6px;
+  font: inherit; font-weight: 600; font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums;
+}
+.csel-num input:focus-visible { outline: none; }
+.csel-num:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .strip {
   display: flex; gap: 18px; flex-wrap: wrap; align-items: center;

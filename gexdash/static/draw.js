@@ -957,7 +957,76 @@ const DRAW_ICONS = {
   eyeoff: '<path d="M1.5 9S4.5 3.5 9 3.5 16.5 9 16.5 9 13.5 14.5 9 14.5 1.5 9 1.5 9z"/><path d="M3 15L15 3"/>',
   trash: '<path d="M3 5h12M7 5V3h4v2M5 5l1 11h6l1-11"/>',
 };
-const drawIcon = (k) => `<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${DRAW_ICONS[k] || ""}</svg>`;
+/** An 18x18 icon from its inner markup. */
+const drawSvgIcon = (inner) => `<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${inner || ""}</svg>`;
+const drawIcon = (k) => drawSvgIcon(DRAW_ICONS[k]);
+
+/** One icon per drawing tool, for its menu item: a sketch of what the tool
+ *  draws, on the same 18x18 grid and stroke as the toolbar's. Kept apart from
+ *  DRAW_ICONS because some tool keys are also group keys ("fib"). The cursor
+ *  tools use DRAW_ICONS. tests/test_draw.py checks every tool has one. */
+const DRAW_TOOL_ICONS = {
+  /* lines, channels, pitchforks */
+  trend: '<path d="M3.5 14.5l11-11"/><circle cx="3.5" cy="14.5" r="1.5"/><circle cx="14.5" cy="3.5" r="1.5"/>',
+  ray: '<path d="M4.5 13.5L16.5 1.5"/><circle cx="3.5" cy="14.5" r="1.5"/><circle cx="9.5" cy="8.5" r="1.5"/>',
+  extended: '<path d="M1.5 16.5l15-15"/><circle cx="6.5" cy="11.5" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/>',
+  info: '<path d="M3 15l8-8"/><circle cx="3" cy="15" r="1.4"/><circle cx="11" cy="7" r="1.4"/><rect x="9.5" y="1.5" width="7" height="3.5" rx="1"/>',
+  hline: '<path d="M1.5 9h15"/><circle cx="9" cy="9" r="1.5"/>',
+  hray: '<path d="M5.5 9h11"/><circle cx="4" cy="9" r="1.5"/>',
+  vline: '<path d="M9 1.5v15"/><circle cx="9" cy="9" r="1.5"/>',
+  crossline: '<path d="M9 1.5v15M1.5 9h15"/><circle cx="9" cy="9" r="1.5"/>',
+  channel: '<path d="M2 11.5L11.5 2M6.5 16L16 6.5"/><path d="M4.2 13.8l9.6-9.6" stroke-dasharray="1.5 2"/>',
+  regression: '<path d="M2 12.5l14-7"/><path d="M2 9l14-7M2 16l14-7" stroke-dasharray="1.5 2"/>',
+  pitchfork: '<path d="M2 16l5.5-5.5"/><path d="M5.5 7.5l4 6"/><path d="M5.5 7.5L15.5 3M7.5 10.5l8.5-4M9.5 13.5l6.5-3"/>',
+  schiff: '<circle cx="2.5" cy="15.5" r="1.2"/><path d="M4.5 13l3-2.5"/><path d="M5.5 7.5l4 6"/><path d="M5.5 7.5L15.5 3M7.5 10.5l8.5-4M9.5 13.5l6.5-3"/>',
+  modschiff: '<circle cx="2.5" cy="11.5" r="1.2"/><path d="M4 11.2l3.5-.7"/><path d="M5.5 7.5l4 6"/><path d="M5.5 7.5L15.5 3M7.5 10.5l8.5-4M9.5 13.5l6.5-3"/>',
+  /* Fibonacci and Gann */
+  fib: '<path d="M2 2.5h14M2 6.5h14M2 9h14M2 11.5h14M2 15.5h14"/><path d="M3.5 15.5l11-13" stroke-dasharray="1.2 1.8"/>',
+  fibext: '<path d="M2 14.5l3.5-9 3.5 6"/><path d="M10.5 3h5.5M10.5 7h5.5M10.5 11.5h5.5"/>',
+  fibchannel: '<path d="M2 9.5L9.5 2M2 13.5L13.5 2M4.5 16L16 4.5"/>',
+  fibtime: '<path d="M2 2.5v13M4 2.5v13M6 2.5v13M9 2.5v13M14 2.5v13"/>',
+  fibfan: '<path d="M2.5 15.5l13-13M2.5 15.5l13-8M2.5 15.5l13-4M2.5 15.5l5-13"/><path d="M2.5 2.5h13v13" stroke-dasharray="1 2"/>',
+  fibcircles: '<circle cx="9" cy="9" r="2.3"/><circle cx="9" cy="9" r="4.8"/><circle cx="9" cy="9" r="7.3"/>',
+  gannbox: '<rect x="2.5" y="2.5" width="13" height="13" rx="1"/><path d="M2.5 6h13M2.5 9h13M2.5 12h13M6 2.5v13M9 2.5v13M12 2.5v13" stroke-dasharray="1 1.6"/>',
+  gannsquare: '<rect x="2.5" y="2.5" width="13" height="13" rx="1"/><path d="M2.5 15.5l13-13M2.5 2.5l13 13M2.5 15.5L9 2.5M2.5 15.5L15.5 9"/>',
+  gannfan: '<path d="M2.5 15.5l13-13M2.5 15.5L15.5 9M2.5 15.5L9 2.5M2.5 15.5l13-2.5M2.5 15.5L5 2.5"/>',
+  /* patterns, Elliott waves, cycles */
+  xabcd: '<path d="M2 14L5 4l4 7 3-6 4 9"/><path d="M2 14l7-3M5 4l7 1" stroke-dasharray="1.2 1.8"/>',
+  abcd: '<path d="M2 14.5L7 4l4 6 5-7.5"/><circle cx="2" cy="14.5" r="1.1"/><circle cx="16" cy="2.5" r="1.1"/>',
+  trianglepat: '<path d="M2 3l14 5.5M2 15l14-5.5"/><path d="M3 4l3 9.5 3-7.5 3 5" stroke-width="1.2"/>',
+  headshoulders: '<path d="M1.5 14l3-6 2.5 3 2-8 2 8 2.5-3 3 6"/><path d="M3 11h12" stroke-dasharray="1.2 1.8"/>',
+  elliott_impulse: '<path d="M1.5 15l3-6 2 3 4-9 2 4 4-5"/>',
+  elliott_correction: '<path d="M2 3l5 9 3-4 6 8"/>',
+  elliott_triangle: '<path d="M1.5 3l3 12 3-9.5 3 7 3-5 3 3"/>',
+  elliott_double: '<path d="M1.5 3.5l4 6 2.5-3 3.5 6 2-2 3 5"/>',
+  elliott_triple: '<path d="M1.5 3l2.5 4 1.5-1.5 2.5 4 1.5-1.5 2.5 4 1.5-1.5 2.5 4"/>',
+  cyclic: '<path d="M3 3v12M7.5 3v12M12 3v12M16.5 3v12"/><path d="M3 15h13.5" stroke-dasharray="1 2"/>',
+  timecycles: '<path d="M1.5 15a3.75 3.75 0 017.5 0 3.75 3.75 0 017.5 0"/><path d="M1.5 15h15"/>',
+  sine: '<path d="M1.5 9c1.9-6 3.8-6 5 0s3.1 6 5 0 3.8-6 5 0"/>',
+  /* forecasting, volume-based, measures */
+  long: '<rect x="2.5" y="2.5" width="13" height="13" rx="1"/><path d="M2.5 10.5h13"/><path d="M9 8.5v-4M7 6.5l2-2 2 2"/>',
+  short: '<rect x="2.5" y="2.5" width="13" height="13" rx="1"/><path d="M2.5 7.5h13"/><path d="M9 9.5v4M7 11.5l2 2 2-2"/>',
+  forecast: '<circle cx="3" cy="14" r="1.5"/><path d="M4.5 12.8L14.5 4.5" stroke-dasharray="1.5 2"/><path d="M10.5 4h4.5v4.5"/>',
+  avwap: '<path d="M4 13.5c2-3 3-1 4.5-4s3-2 4-4 2.5-2 4-3"/><path d="M4 16.5v-4.5M2 14h4"/>',
+  vprofile: '<path d="M2 2v14"/><path d="M2 3.5h5M2 6.5h9M2 9.5h14M2 12.5h8M2 15.5h4" stroke-width="2"/>',
+  pricerange: '<path d="M3 2.5h12M3 15.5h12"/><path d="M9 5v8M7 7l2-2 2 2M7 11l2 2 2-2"/>',
+  daterange: '<path d="M2.5 3v12M15.5 3v12"/><path d="M5 9h8M7 7L5 9l2 2M11 7l2 2-2 2"/>',
+  dprange: '<rect x="2.5" y="2.5" width="13" height="13" rx="1" stroke-dasharray="1.5 2"/><path d="M5 13l8-8M9 5h4v4"/>',
+  /* brushes, arrows, shapes */
+  brush: '<path d="M2 16c2.2 0 3.3-1.1 3.3-2.6S6.4 10.8 8 10.8s2.3 1.4 2.1 2.6"/><path d="M8.3 10.6L15.3 3.2a1.4 1.4 0 012 2l-7.2 7.2"/>',
+  highlighter: '<path d="M4.5 13l2-5 7-6 2.5 2.5-6 7z"/><path d="M2 16h7" stroke-width="2.6" stroke-opacity="0.6"/>',
+  arrowline: '<path d="M3 15L15 3M9 3h6v6"/>',
+  arrowup: '<path d="M9 2l5 6h-3v8H7V8H4z"/>',
+  arrowdown: '<path d="M9 16l5-6h-3V2H7v8H4z"/>',
+  rect: '<rect x="2.5" y="4" width="13" height="10" rx="1"/>',
+  circle: '<circle cx="9" cy="9" r="6.5"/>',
+  ellipse: '<ellipse cx="9" cy="9" rx="7.5" ry="4.5"/>',
+  triangle: '<path d="M9 2.5L16 15H2z"/>',
+  path: '<path d="M2 14l4-6 4 4 6-8"/><circle cx="2" cy="14" r="1.2"/><circle cx="6" cy="8" r="1.2"/><circle cx="10" cy="12" r="1.2"/><circle cx="16" cy="4" r="1.2"/>',
+  curve: '<path d="M2 15C4 3 12 3 16 13"/><circle cx="2" cy="15" r="1.2"/><circle cx="16" cy="13" r="1.2"/>',
+};
+/** A menu item's icon: the tool's own, else its DRAW_ICONS entry (the cursors). */
+const drawToolIcon = (k) => drawSvgIcon(DRAW_TOOL_ICONS[k] || DRAW_ICONS[k]);
 
 /* ===================================================================== */
 /* State, storage, rendering and interaction (browser only)              */
@@ -1351,7 +1420,7 @@ function drawToolbar(el, host, frame) {
       <div class="draw-menu" role="menu" hidden>
         <div class="draw-menu-head">${drawEsc(g.label)}</div>
         ${Object.entries(DRAW_TOOLS).filter(([, t]) => t.group === g.key).map(([k, t]) =>
-          `<button role="menuitemradio" data-tool="${k}" data-tip="${drawEsc(t.tip)}" data-tip-side="right">${t.cursor ? drawIcon(k) : ""}<span>${drawEsc(t.name)}</span></button>`).join("")}
+          `<button role="menuitemradio" data-tool="${k}" data-tip="${drawEsc(t.tip)}" data-tip-side="right">${drawToolIcon(k)}<span>${drawEsc(t.name)}</span></button>`).join("")}
       </div></div>`;
   el.innerHTML = DRAW_GROUPS.map(groupBtn).join("") + `<div class="draw-sep"></div>
     <button class="draw-btn" data-act="magnet" data-tip-side="right">${drawIcon("magnet")}</button>

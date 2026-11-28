@@ -393,6 +393,13 @@ a { color: var(--series-call); }
 }
 .tb-field select:focus-visible, .csel select:focus-visible { outline: none; }
 .tb-field:has(select:focus-visible), .csel:has(select:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A number in the same field: the chart's Profile gap. */
+.csel-num input {
+  width: 52px; height: 30px; border: 0; box-shadow: none; background: transparent; padding: 0 4px 0 6px;
+  font: inherit; font-weight: 600; font-size: 13px; color: var(--text-primary); font-variant-numeric: tabular-nums;
+}
+.csel-num input:focus-visible { outline: none; }
+.csel-num:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .strip {
   display: flex; gap: 18px; flex-wrap: wrap; align-items: center;
@@ -483,6 +490,8 @@ select:hover { box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgba(0, 0, 0, 0.04);
   background: var(--pill) !important; box-shadow: var(--pill-shadow) !important; color: var(--text-primary); font-weight: 600;
 }
 .seg button:disabled { opacity: 0.4; cursor: not-allowed; }
+/* A hairline between two sets of buttons sharing one tray (time zoom | price scale). */
+.seg-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--edge); }
 .seg button:focus-visible, .tabs button:focus-visible { outline-offset: -2px; }
 
 /* Switches, for settings that apply at once (the chart's Levels, VWAP...):
@@ -1244,6 +1253,11 @@ body[data-view="vix"] .search, body[data-view="vix"] #badge-synthetic { visibili
 .draw-frame[data-draw-cursor="eraser"] .draw-area svg, .draw-frame[data-draw-cursor="eraser"] .draw-area svg * {
   cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><path d='M3 13l7-8 7 6-6 7H7z' fill='white' stroke='%23333' stroke-width='1.4'/></svg>") 4 16, not-allowed !important;
 }
+
+/* The price axis scales on a vertical drag, on both price charts. Out-ranks
+   the cursor rules above, which reach every element of the chart SVG. */
+.y-gutter { fill: transparent; }
+.draw-frame[data-draw-cursor] .draw-area svg .y-gutter, .draw-area svg .y-gutter { cursor: ns-resize !important; }
 
 /* The drawings themselves. Clicks are hit-tested in draw.js, not by the DOM. */
 .draw-layer { pointer-events: none; }

@@ -83,6 +83,11 @@ const state = {
   clockSkew: null,
   // Terminal price-chart drag in progress: {x, lo, hi} at pointerdown; null otherwise.
   pan: null,
+  // Price scale: null fits the bars (auto); [lo, hi] is one the reader set on
+  // the price axis or with the scale buttons. Dropped for a new series.
+  yRange: null,
+  ydrag: null,
+  barsKey: null,
 };
 
 /* ----------------------------------------------------------- formatting */
@@ -377,6 +382,9 @@ async function loadBars() {
     const res = await fetch(`/api/history?${q}`);
     state.bars = await res.json();
     state.zoom = null;                       // a new series starts fitted
+    // The price scale survives a refresh of the same series, not a new one.
+    const key = `${state.symbol}|${state.range}|${state.interval}`;
+    if (key !== state.barsKey) { state.yRange = null; state.barsKey = key; }
   } catch (err) {
     state.bars = { available: false, reason: err.message };
   }
@@ -773,6 +781,8 @@ function renderPriceChart() {
   }
   const pad = (yHi - yLo) * 0.06 || 1;
   yLo -= pad; yHi += pad;
+  // A price scale the reader set replaces the fitted one.
+  if (state.yRange) [yLo, yHi] = state.yRange;
 
   const y = (p) => padT + innerH - ((p - yLo) / (yHi - yLo)) * innerH;
   // Reserve empty slots past the last candle. The current bar is the one you
@@ -790,6 +800,10 @@ function renderPriceChart() {
   if (showVwap && vVwap) {
     levels.push({ label: "VWAP", colour: "var(--series-violet)", price: vVwap[n - 1] });
   }
+  // On a set scale every level outside it is pinned to the edge, VWAP too.
+  if (state.yRange) {
+    levels.forEach((l) => { l.offscale = l.price > yHi ? "up" : l.price < yLo ? "down" : undefined; });
+  }
 
   // Lay the right-hand tags out first, then suppress axis labels against
   // where the tags actually ended up. Using each level's natural price
@@ -797,7 +811,8 @@ function renderPriceChart() {
   const TAG_H = 11;           // line height of a level tag
   const LAST_TAG_H = 14;      // height of the last-price tag box
   const TEXT_ASCENT = 9;      // baseline to cap height, at the tag font size
-  const lastY = y(vClose[n - 1]);
+  // Kept on the plot when a set scale leaves the last price off it.
+  const lastY = Math.min(Math.max(y(vClose[n - 1]), padT), padT + innerH);
   let sweepY = -Infinity;
   const tags = levels.filter((l) => !l.offscale)
     .map((l) => ({ ...l, y: y(l.price) }))
@@ -817,6 +832,9 @@ function renderPriceChart() {
 
   const occupied = tags.map((t) => t.ty - 3);
   occupied.push(lastY);
+  // Where the plot's markup starts: with a set scale it is clipped to the
+  // plot, so expanded candles stay off the time axis.
+  const plotStart = parts.length;
   for (let g = 0; g <= 5; g++) {
     const p = yLo + ((yHi - yLo) * g) / 5, gy = y(p);
     parts.push(`<line class="grid-line" x1="${padL}" x2="${padL + innerW}" y1="${gy}" y2="${gy}"/>`);
@@ -869,6 +887,11 @@ function renderPriceChart() {
   parts.push(`<g class="last-tag"><rect x="${padL + innerW + 1}" y="${lastY - 7}" width="60" height="14" rx="3"/>
     <text x="${padL + innerW + 5}" y="${lastY + 3.5}">${vClose[n - 1].toFixed(2)}</text></g>`);
 
+  if (state.yRange) {
+    parts.splice(plotStart, 0, `<g clip-path="url(#term-price-clip)">`);
+    parts.push("</g>");
+  }
+
   const every = Math.max(1, Math.floor((n + F) / Math.max(4, Math.floor(W / 100))));
   const daily = ["1D", "1W", "1Mo"].includes(state.bars?.plan?.interval_served);
   const slotTime = (i) => (i < n ? vTime[i] : astro.future.time[i - n]);
@@ -879,8 +902,12 @@ function renderPriceChart() {
   parts.push(`<rect class="hit" x="${padL}" y="${padT}" width="${innerW}" height="${innerH}"/>`);
 
   parts.push(crosshairMarkup(padL, padT, innerW, innerH));
+  // The price axis takes drags (scale), the wheel and a double-click (auto).
+  parts.push(`<rect class="y-gutter" x="${padL + innerW}" y="${padT}" width="${padR}" height="${innerH}"><title>Drag up to expand the price scale, down to shrink it; double-click for auto</title></rect>`);
 
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Price with exposure levels">${parts.join("")}</svg>`;
+  const defs = `<defs><clipPath id="term-price-clip"><rect x="0" y="${padT}" width="${W}" height="${innerH}"/></clipPath></defs>`;
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Price with exposure levels">${defs}${parts.join("")}</svg>`;
+  $("yscale-auto").setAttribute("aria-pressed", String(!state.yRange));
   const svg = host.querySelector("svg");
   attachZoom(svg, total, padL, innerW);
 
@@ -1114,7 +1141,10 @@ function syncIndicatorCrosshair(cx) {
 /** Wheel zoom (about the cursor) and drag-to-pan for one price-chart SVG.
  *  Both write state.zoom -- fractional bar indices, null = fit all -- and
  *  re-render. The span never drops below 5 bars, and zooming out to the
- *  whole series resets it to null. */
+ *  whole series resets it to null. On the price axis a vertical drag or the
+ *  wheel scales prices instead (state.yRange, via techScaleRange in
+ *  technicals.js) and a double-click returns to auto; with a set scale a
+ *  drag on the plot pans in price as well. */
 function attachZoom(svg, total, padL, innerW) {
   const toIndex = (clientX) => {
     const r = svg.getBoundingClientRect();
@@ -1123,9 +1153,21 @@ function attachZoom(svg, total, padL, innerW) {
     const [lo, hi] = visibleWindow(total);
     return lo + ((px - padL) / innerW) * (hi - lo);
   };
+  /** The pointer in SVG units, and SVG units per client pixel. */
+  const at = (ev) => {
+    const r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+    return { x: ((ev.clientX - r.left) / r.width) * vb.width, y: ((ev.clientY - r.top) / r.height) * vb.height,
+             k: vb.height / r.height };
+  };
+  const onAxis = (p) => { const c = state.chart; return !!c && p.x > padL + innerW && p.y >= c.padT && p.y <= c.padT + c.innerH; };
 
   svg.addEventListener("wheel", (ev) => {
     ev.preventDefault();
+    // Over the price axis the wheel scales prices, not time.
+    if (onAxis(at(ev))) {
+      state.yRange = techScaleRange(state.chart.yLo, state.chart.yHi, ev.deltaY > 0 ? 1.1 : 1 / 1.1);
+      return renderPriceChart();
+    }
     const [lo, hi] = visibleWindow(total);
     const anchor = Math.min(Math.max(toIndex(ev.clientX), lo), hi);
     const factor = ev.deltaY > 0 ? 1.18 : 1 / 1.18;      // out : in
@@ -1143,11 +1185,24 @@ function attachZoom(svg, total, padL, innerW) {
   // a drag moved the chart once. The Chart view keeps its drag on tech.drag
   // for the same reason.
   svg.addEventListener("pointerdown", (ev) => {
+    const p = at(ev);
+    // On the price axis: scale it, about the middle of what is on screen.
+    if (onAxis(p)) {
+      state.ydrag = { y: ev.clientY, lo: state.chart.yLo, hi: state.chart.yHi, k: p.k };
+      ev.preventDefault();
+      return;
+    }
     const [lo, hi] = visibleWindow(total);
-    state.pan = { x: ev.clientX, lo, hi };
+    state.pan = { x: ev.clientX, y: ev.clientY, lo, hi, ylo: state.chart?.yLo, yhi: state.chart?.yHi, k: p.k };
     svg.classList.add("panning");
   });
   svg.addEventListener("pointermove", (ev) => {
+    if (state.ydrag) {
+      if (!(ev.buttons & 1)) { state.ydrag = null; return; }
+      const dy = (ev.clientY - state.ydrag.y) * state.ydrag.k;
+      state.yRange = techScaleRange(state.ydrag.lo, state.ydrag.hi, techAxisFactor(dy));
+      return renderPriceChart();
+    }
     const drag = state.pan;
     if (!drag || !(ev.buttons & 1)) { state.pan = null; return; }
     const r = svg.getBoundingClientRect();
@@ -1156,15 +1211,30 @@ function attachZoom(svg, total, padL, innerW) {
     const shift = -(ev.clientX - drag.x) * barsPerPx;
     let nlo = Math.min(Math.max(drag.lo + shift, 0), total - span);
     state.zoom = span >= total ? null : [nlo, nlo + span];
+    // With a set price scale the drag pans in price too.
+    if (state.yRange && state.chart) {
+      const dp = (ev.clientY - drag.y) * drag.k * (drag.yhi - drag.ylo) / state.chart.innerH;
+      state.yRange = [drag.ylo + dp, drag.yhi + dp];
+    }
     renderPriceChart();
   });
-  const stop = () => { state.pan = null; svg.classList.remove("panning"); };
+  const stop = () => { state.pan = null; state.ydrag = null; svg.classList.remove("panning"); };
   svg.addEventListener("pointerup", stop);
   svg.addEventListener("pointercancel", stop);
   // Each pan step replaces this SVG under the cursor, and Chrome then fires a
   // leave on the detached node. That is not the pointer leaving, and honouring
   // it would end the drag after one step.
   svg.addEventListener("pointerleave", () => { if (svg.isConnected) stop(); });
+  svg.addEventListener("dblclick", (ev) => {
+    if (onAxis(at(ev)) && state.yRange) { state.yRange = null; renderPriceChart(); }
+  });
+}
+
+/** The price-scale buttons: scale what is on screen about its middle. */
+function scaleY(factor) {
+  if (!state.chart) return;
+  state.yRange = techScaleRange(state.chart.yLo, state.chart.yHi, factor);
+  renderPriceChart();
 }
 
 /** The zoom buttons: scale the visible span about its centre (factor < 1
@@ -1934,7 +2004,10 @@ $("ind-seg").querySelectorAll("button").forEach((b) =>
 
 $("zoom-in").addEventListener("click", () => zoomBy(1 / 1.5));
 $("zoom-out").addEventListener("click", () => zoomBy(1.5));
-$("zoom-reset").addEventListener("click", () => { state.zoom = null; renderPriceChart(); });
+$("zoom-reset").addEventListener("click", () => { state.zoom = null; state.yRange = null; renderPriceChart(); });
+$("yscale-shrink").addEventListener("click", () => scaleY(1.25));
+$("yscale-expand").addEventListener("click", () => scaleY(0.8));
+$("yscale-auto").addEventListener("click", () => { state.yRange = null; renderPriceChart(); });
 
 $("btn-table").addEventListener("click", () => {
   state.showTable = !state.showTable;

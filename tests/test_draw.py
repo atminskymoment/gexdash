@@ -263,3 +263,19 @@ eq(JSON.parse(mem["gexdash-drawings"]).SPY.length, 1, "saved back");
 globalThis.localStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
 drawLoad(); drawSave();                                   // blocked storage: no throw
 """)
+
+
+def test_every_tool_has_its_own_menu_icon():
+    # A menu of names with icons on four rows and blanks on fifty is the
+    # look this guards against; a new tool must bring its icon.
+    run_js("""
+const missing = Object.keys(DRAW_TOOLS).filter((k) => !(DRAW_TOOL_ICONS[k] || (DRAW_TOOLS[k].cursor && DRAW_ICONS[k])));
+eq(missing, [], "tools without an icon");
+const stray = Object.keys(DRAW_TOOL_ICONS).filter((k) => !DRAW_TOOLS[k]);
+eq(stray, [], "icons for tools that do not exist");
+const seen = {};
+for (const [k, v] of Object.entries(DRAW_TOOL_ICONS)) { if (seen[v]) throw new Error(`${k} reuses ${seen[v]}'s icon`); seen[v] = k; }
+const svg = drawToolIcon("fib");
+if (!svg.startsWith("<svg") || !svg.includes(DRAW_TOOL_ICONS.fib)) throw new Error("fib's tool icon, not the group's");
+if (drawToolIcon("cross") !== drawIcon("cross")) throw new Error("the cursors keep their DRAW_ICONS glyph");
+""")

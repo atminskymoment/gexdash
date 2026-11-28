@@ -139,7 +139,11 @@
         <div class="seg">
           <button id="zoom-out" title="Zoom out">−</button>
           <button id="zoom-in" title="Zoom in">+</button>
-          <button id="zoom-reset" title="Fit all">⤢</button>
+          <button id="zoom-reset" title="Fit all: time and price">⤢</button>
+          <span class="seg-sep" aria-hidden="true"></span>
+          <button id="yscale-shrink" title="Shrink the price scale (or drag the price axis down)">↕−</button>
+          <button id="yscale-expand" title="Expand the price scale (or drag the price axis up)">↕+</button>
+          <button id="yscale-auto" aria-pressed="true" title="Fit the price scale to the bars (or double-click the price axis)">Auto</button>
         </div>
         <div class="seg" id="ind-seg" role="group" aria-label="Indicators">
           <button data-ind="rsi">RSI</button>
@@ -303,10 +307,18 @@
         title="Adjust for contract changes, as thinkorswim does: shift prices before each quarterly roll so the last close meets the first open after it">Adjust rolls</button>
       <span class="grow"></span>
       <div class="seg" id="tech-layers" role="group" aria-label="Chart layers"></div>
+      <label class="csel csel-num" id="tech-profile-gap-field"
+        title="Bars between the newest candle and the volume profile: 1 to 10 keeps at least that many empty bars, 0 puts the profile right after the newest bar, -1 to -10 runs the newest bars under it">
+        <span>Profile gap</span><input type="number" id="tech-profile-gap" min="-10" max="10" step="1" value="10"
+          inputmode="numeric" aria-label="Bars between the newest candle and the volume profile, -10 to 10"></label>
       <div class="seg">
         <button id="tech-zoom-out" title="Zoom out">−</button>
         <button id="tech-zoom-in" title="Zoom in">+</button>
-        <button id="tech-zoom-reset" title="Fit all">⤢</button>
+        <button id="tech-zoom-reset" title="Fit all: time and price">⤢</button>
+        <span class="seg-sep" aria-hidden="true"></span>
+        <button id="tech-yshrink" title="Shrink the price scale (or drag the price axis down)">↕−</button>
+        <button id="tech-yexpand" title="Expand the price scale (or drag the price axis up)">↕+</button>
+        <button id="tech-yauto" aria-pressed="true" title="Fit the price scale to the bars (or double-click the price axis)">Auto</button>
       </div>
     </div>
     <div class="muted small" id="tech-note"></div>

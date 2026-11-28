@@ -399,6 +399,40 @@ class SchwabProvider:
                 return value
         raise ProviderError(f"no usable price in quote for {instrument.quote_symbol}: {quote}")
 
+    def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
+        """Last, open, high and low for a batch of symbols in one /quotes call.
+
+        Keyed as asked. A symbol Schwab does not carry, or one with no usable
+        last price, is left out rather than raised: callers fall back per
+        symbol. ``time`` is the last trade's time (UTC, ISO), else the
+        quote's. Note Schwab's ``closePrice`` is not returned: after the
+        session it is that day's close, not the previous one.
+
+        Checked on 2026-11-28: the VIX family (``$VIX``, ``$VIX1D``,
+        ``$VIX9D``, ``$VIX3M``, ``$VIX6M``, ``$VIX1Y``, ``$VIXMO``) resolves.
+        CFE's VX futures do not, in any spelling.
+        """
+        data = self._get("/quotes", {"symbols": ",".join(symbols)})
+        out: dict[str, dict] = {}
+        for symbol in symbols:
+            node = data.get(symbol)
+            if not isinstance(node, dict):
+                continue
+            quote = node.get("quote", {})
+            last = _clean(quote.get("lastPrice")) or _clean(quote.get("mark"))
+            if not last:
+                continue
+            stamp = quote.get("tradeTime") or quote.get("quoteTime")
+            out[symbol] = {
+                "last": last,
+                "open": _clean(quote.get("openPrice")) or None,
+                "high": _clean(quote.get("highPrice")) or None,
+                "low": _clean(quote.get("lowPrice")) or None,
+                "time": (datetime.fromtimestamp(stamp / 1000, tz=timezone.utc).isoformat()
+                         if isinstance(stamp, (int, float)) and stamp > 0 else None),
+            }
+        return out
+
     def get_chain(self, instrument: Instrument, *, max_dte: float | None = None) -> OptionChain:
         """Every contract expiring from today (exchange date) to ``max_dte``
         days out, or 400 days when None.

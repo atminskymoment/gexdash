@@ -15,6 +15,9 @@ Endpoints
 ``GET /api/technicals``       the Chart view, 1-minute to weekly: averages, bands, profile,
                               signals, Supertrend, futures roll adjustment
 
+``GET /api/vix/term-structure`` the VIX view: VX futures curve, index lines, HV10/20/30
+``GET /api/vix/index``        the VIX view: daily candles of VIX1D (or VIX9D...), RSI 14, 200-week average
+
 ``astro=true`` on either chart endpoint adds the lunar-solar cycle (``cycles.py``).
 ``GET /api/auth/status``      Schwab token state; ``POST /api/auth/exchange`` and
                               ``POST /api/auth/logout`` complete or drop it
@@ -40,7 +43,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cycles, exposure, futures, instruments, interpretation, technicals
+from . import cycles, exposure, futures, instruments, interpretation, technicals, vix
 from .exposure import EXPIRY_WINDOWS, ExposureConfig
 from .providers import build_provider
 from .sessions import market_phase, trim_sessions
@@ -52,6 +55,7 @@ from .providers.base import (
     PriceHistoryProvider,
     PriceHistoryUnavailable,
     ProviderError,
+    QuoteProvider,
 )
 from .store import CachedProvider, ChainStore
 
@@ -88,6 +92,7 @@ def set_provider(provider: CachedProvider) -> None:
     _provider = provider
     _breadth_cache.clear()
     _tech_cache.clear()
+    _vix_quote_cache.clear()
 
 
 def _config(
@@ -659,6 +664,113 @@ async def api_technicals(
 
 
 # ---------------------------------------------------------------------
+# VIX view
+#
+# The futures curve is CBOE's end-of-day files: CBOE's delayed-quotes API
+# refuses scripted clients and Schwab does not quote CFE futures (vix.py has
+# the detail). Schwab, when connected, adds the live index levels and
+# today's candle. Neither endpoint needs the exposure provider to work: in
+# mock mode both are drawn from CBOE alone, so nothing synthetic is mixed in.
+# ---------------------------------------------------------------------
+
+_cboe: vix.CboeFeed | None = None
+
+#: Live quotes for the VIX view, {symbols: (fetched_at, quotes)}. One batched
+#: call serves both charts and every open tab for this long.
+_VIX_QUOTE_TTL_SECONDS = 15.0
+_vix_quote_cache: dict[tuple, tuple[float, dict]] = {}
+
+
+def get_cboe() -> vix.CboeFeed:
+    """The CBOE file feed, built on first use (no client at import time)."""
+    global _cboe
+    if _cboe is None:
+        _cboe = vix.CboeFeed()
+    return _cboe
+
+
+def set_cboe(feed: vix.CboeFeed) -> None:
+    """Override the CBOE feed (tests pass one with canned files)."""
+    global _cboe
+    _cboe = feed
+    _vix_quote_cache.clear()
+
+
+def _vix_quotes() -> tuple[dict, str | None]:
+    """Live quotes for every VIX-view symbol, or ({}, why there are none).
+
+    Not an error when absent: each line falls back to CBOE's last close.
+    """
+    source = _breadth_source()
+    if not isinstance(source, QuoteProvider):
+        return {}, None
+    key = vix.QUOTE_SYMBOLS
+    cached = _vix_quote_cache.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _VIX_QUOTE_TTL_SECONDS:
+        return cached[1], None
+    try:
+        quotes = source.get_quotes(list(key))
+    except Exception as exc:  # optional: a timeout must not fail the curve (httpx errors are not ProviderError)
+        return {}, f"Live index quotes failed ({str(exc)[:160]}); the lines are CBOE's last close."
+    _vix_quote_cache[key] = (now, quotes)
+    return quotes, None
+
+
+@app.get("/api/vix/term-structure")
+async def api_vix_term_structure():
+    """The VX futures term structure: every monthly contract on the latest trade date.
+
+    Per contract: `last` (the final trade, or the settlement price when there was none, as
+    `last_source` says), `open`, `high`, `low`, `settle`, `prev_close`, `prev_settle`,
+    `change`, `volume`, `open_interest`, `expiry` and `dte`. `indexes` are the VIX9D, VIX,
+    VIX3M, VIX6M, VIX1Y and VIXMO levels, each with its `source` (`schwab` live, or `cboe`
+    last close) and `asof`; `hv` is S&P 500 realised volatility over 10, 20 and 30 sessions.
+
+    End of day by construction: CBOE's delayed-quotes feed refuses scripted clients and
+    Schwab does not quote CFE futures, so `trade_date` is the session the curve is from.
+    Returns 200 with `{"available": false, "reason": ...}` when CBOE's files cannot be read.
+    """
+    quotes, quote_note = await asyncio.to_thread(_vix_quotes)
+    try:
+        payload = await asyncio.to_thread(vix.term_structure, get_cboe(), quotes=quotes)
+    except vix.CboeUnavailable as exc:
+        return {"available": False, "reason": f"CBOE's VX files could not be read: {exc}"}
+    if quote_note:
+        payload["notes"].append(quote_note)
+    payload["provider"] = get_provider().name
+    payload["live_quotes"] = bool(quotes)
+    return payload
+
+
+@app.get("/api/vix/index")
+async def api_vix_index(
+    symbol: str = Query("VIX1D", description=" ".join(vix.CHART_SYMBOLS)),
+    range: str = Query("3M", description=" ".join(vix.CHART_RANGES)),
+):
+    """Daily candles for a VIX-family index, with RSI 14 and the 200-week average.
+
+    From CBOE's daily history file, which starts at the index's launch (VIX1D: May 2022); while
+    Schwab is connected and has a newer print, today's candle is its live quote (`live`). RSI
+    and the average are computed over the full history and then trimmed to `range`. 400 for an
+    unknown `symbol` or `range`; 200 with `{"available": false, "reason": ...}` when the file
+    cannot be read.
+    """
+    if symbol not in vix.CHART_SYMBOLS:
+        raise HTTPException(400, f"symbol must be one of {list(vix.CHART_SYMBOLS)}")
+    if range not in vix.CHART_RANGES:
+        raise HTTPException(400, f"range must be one of {list(vix.CHART_RANGES)}")
+    quotes, _ = await asyncio.to_thread(_vix_quotes)
+    quote = quotes.get(vix.CHART_SYMBOLS[symbol][1])
+    try:
+        payload = await asyncio.to_thread(vix.index_chart, get_cboe(), symbol, range, quote=quote)
+    except vix.CboeUnavailable as exc:
+        return {"available": False, "symbol": symbol, "reason": f"CBOE's {symbol} history could not be read: {exc}"}
+    payload["provider"] = get_provider().name
+    return payload
+
+
+# ---------------------------------------------------------------------
 # Schwab connection
 #
 # The CLI login works but forces a terminal round-trip, and the
@@ -886,7 +998,7 @@ async def api_meta():
         "dealer_signs": ["long_calls_short_puts", "short_calls_long_puts", "all_long"],
         "flip_methods": ["spot_solve", "cumulative"],
         "provider": get_provider().name,
-        "views": ["columns", "terminal", "chart"],
+        "views": ["columns", "terminal", "chart", "vix"],
         "chart": capability_matrix(),
         "technicals": technicals.capabilities(),
         "exchanges": FAMILY_EXCHANGE,

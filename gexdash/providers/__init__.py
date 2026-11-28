@@ -17,6 +17,7 @@ from .base import (
     PriceHistoryProvider,
     PriceHistoryUnavailable,
     ProviderError,
+    QuoteProvider,
 )
 from .mock import MockProvider
 
@@ -28,6 +29,7 @@ __all__ = [
     "ProviderError",
     "NotAuthenticated",
     "PriceHistoryUnavailable",
+    "QuoteProvider",
     "MockProvider",
     "build_provider",
 ]

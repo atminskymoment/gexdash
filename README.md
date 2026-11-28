@@ -7,7 +7,8 @@ QQQ, NQ and USO**: GEX, DEX, VANX, CEX, VEX and THEX by strike, the call and
 put walls, the gamma flip, max pain and volume POC, re-priced against live spot
 on every tick. Beside it, a technical chart for **any ticker** (QQQ, SPY, USO,
 ES and NQ are one click away) draws averages, Bollinger bands, Supertrend, a volume profile and written-rule
-signals, from 1-minute to weekly bars. It runs on your own Schwab data, or on
+signals, from 1-minute to weekly bars. A VIX view puts the VX futures term
+structure beside a VIX1D chart. It runs on your own Schwab data, or on
 synthetic data with no account at all.
 
 ![An 18-second preview of GEXDASH](docs/media/gexdash-tour.gif)
@@ -34,11 +35,11 @@ free with a brokerage account.
 > assumptions. The biggest of them, who holds which side of each option, is a
 > guess about positioning nobody publishes. [Why that matters](docs/methodology.md#4-the-dealer-sign-convention).
 
-## Three views
+## Four views
 
-| Terminal | Columns | Chart |
-|---|---|---|
-| [![Terminal view](docs/images/terminal.png)](docs/images/terminal.png) | [![Columns view](docs/images/columns.png)](docs/images/columns.png) | [![Chart view](docs/images/chart-daily.png)](docs/images/chart-daily.png) |
+| Terminal | Columns | Chart | VIX Term Structure |
+|---|---|---|---|
+| [![Terminal view](docs/images/terminal.png)](docs/images/terminal.png) | [![Columns view](docs/images/columns.png)](docs/images/columns.png) | [![Chart view](docs/images/chart-daily.png)](docs/images/chart-daily.png) | [![VIX view](docs/images/vix.png)](docs/images/vix.png) |
 
 Switch in the sidebar, or link directly with `?view=`. The page follows the
 [AffectUI](https://www.affectui.com/components) design system, recreated in
@@ -46,13 +47,15 @@ plain CSS: a sidebar for the views, a slim top bar with one search for the
 symbol on screen (`/` focuses it), and one toolbar row for the exposure
 settings.
 
-*Screenshots use the synthetic provider, so the prices are invented.*
+*The first three screenshots use the synthetic provider, so their prices are
+invented. The VIX view never uses it: its numbers are CBOE's, or Schwab's.*
 
 | View | Shape | Use |
 |---|---|---|
 | **Terminal** *(default)* | KPI strip, candlestick chart with GEX levels overlaid, tabbed exposure-by-strike, order flow & bias | Watching one instrument through the session |
 | **Columns** | Market bias / spot & levels / zone analysis / signal chart, four panels | Reading the whole exposure surface at once |
 | **Chart** | Full-width chart, 1-minute to weekly: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 + 20/3, Supertrend, volume + volume profile, RSI, MACD, VAMS ribbons, ranges and signals | Reading trend and position for QQQ, SPY, USO, ES, NQ |
+| **VIX Term Structure** | The VX futures curve (last, settle, previous close, day range) with VIX9D/VIX/VIX3M/VIX6M/VIX1Y/VIXMO and HV10/20/30 lines, beside daily VIX1D (or VIX9D, VIX, VIX3M, VIX6M) candles with the 200-week average and RSI 14 | Contango or backwardation, and what the shortest-dated vol is doing |
 
 **Any ticker.** Type a symbol into the top bar's search, on any view: `AAPL`, `BRK.B`, `$RUT`, `/CL`. The seven above carry verified
 specs. Anything else is priced on stated generic ones: an equity or ETF at
@@ -74,6 +77,13 @@ into future dates, a dotted projected path with its highs and lows labelled,
 and the new and full moons, perigees, equinoxes and solstices. See
 [below](#the-lunar-solar-cycle). The Columns signal chart is plotted by strike,
 not by time, so the toggle does not apply to it.
+
+**The VIX view's curve is end of day.** CBOE's 15-minute delayed quotes,
+which cboe.com's own term-structure chart uses, refuse scripted clients, and
+Schwab does not quote CFE's VX futures. So the curve comes from CBOE's public
+settlement and per-contract files and names its trade date. Schwab, when
+connected, adds the live index lines and today's candle; without it every
+line is CBOE's last close. See [data sources](docs/data-sources.md#vix-view-cboe-end-of-day-files).
 
 Terminal and Columns render the same `/api/exposure` payload and share their
 chart primitives, so the two cannot disagree. Chart reads only
@@ -441,6 +451,7 @@ gexdash/
   cycles.py       the lunar-solar cycle: daily fit, derivatives, projection, turns, holdout test
   futures.py      contract-change roll dates and back-adjustment (thinkorswim's definition)
   breadth.py      exchange market internals from the $ADVN/$DECN symbol family
+  vix.py          VIX view: CBOE's VX settlement and history files, index lines, HV, the index chart
   greeks.py       vectorized Black-Scholes; Black-76 via the q = r identity
   american.py     CRR binomial — bounds the SPY/QQQ approximation error
   exposure.py     exposure surface, walls, flip, max pain, regime
@@ -452,12 +463,12 @@ gexdash/
   crosscheck.py   diff our greeks against the provider's
   server.py       FastAPI + SSE
   providers/      mock (synthetic) and schwab
-  static/         dashboard + ui.js + technicals.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
+  static/         dashboard + ui.js + technicals.js + vix.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
 docs/             how-to-use · api · methodology · data-sources · architecture
   images/         the guide's screenshots (synthetic data)
   media/          the narrated tour (MP4 + subtitles) and the README preview GIF
 tests/            greeks · american · exposure · instruments · providers · crosscheck · server
-                  · history · bars · technicals · futures · breadth · tz · astro · cycles · symbols · draw · ...
+                  · history · bars · technicals · futures · breadth · tz · astro · cycles · symbols · draw · vix · ...
 ```
 
 A ~2000-contract chain re-prices in well under a millisecond. A full

@@ -25,6 +25,7 @@ data, so their prices are invented.
 5. [Columns view](#5-columns-view)
 6. [Chart view](#6-chart-view)
 7. [Drawing on the charts](#7-drawing-on-the-charts)
+   · [VIX Term Structure](#vix-term-structure)
 8. [Time zone](#8-time-zone)
 9. [Light and dark](#9-light-and-dark)
 10. [Links you can share](#10-links-you-can-share)
@@ -104,7 +105,7 @@ exposure is computed.
 
 | Item | What it does |
 |---|---|
-| **Terminal · Columns · Chart** | Switches the view. Your choice is remembered. |
+| **Terminal · Columns · Chart · VIX Term Structure** | Switches the view. Your choice is remembered. |
 | **Connect Schwab** | The [connection page](#2-connect-schwab-for-live-data). |
 | **API docs · How to use** | The interactive API reference, and this guide. |
 | **Collapse** | Shrinks the sidebar to an icon rail, with each item's name as a tooltip. Remembered; narrow windows start on the rail. |
@@ -113,7 +114,7 @@ exposure is computed.
 
 | Part | What it does |
 |---|---|
-| **Search** | The symbol of the view on screen: the Terminal and Columns symbol, or the Chart view's own. Press `/` from anywhere to jump to it. Suggestions list the registered symbols (SPX, SPY, ES, NDX, QQQ, NQ, USO) and ones you typed before; or type any symbol and press Enter: `AAPL`, `BRK.B`, `$RUT` for a cash index, `/CL` for a future. Escape puts back the one on screen. A typed symbol is priced on stated generic specs, shown in the strip; a typed future has charts but no exposure, because its multiplier is unknown. |
+| **Search** | The symbol of the view on screen: the Terminal and Columns symbol, or the Chart view's own (the VIX view has none, so it is hidden there). Press `/` from anywhere to jump to it. Suggestions list the registered symbols (SPX, SPY, ES, NDX, QQQ, NQ, USO) and ones you typed before; or type any symbol and press Enter: `AAPL`, `BRK.B`, `$RUT` for a cash index, `/CL` for a future. Escape puts back the one on screen. A typed symbol is priced on stated generic specs, shown in the strip; a typed future has charts but no exposure, because its multiplier is unknown. |
 | **Clock and zone tag** | The time in the zone you pick (New York by default). The tag is the [zone picker](#8-time-zone). |
 | **Phase** | Pre-market, open, after-hours or closed, and the time to the next change, on the exchange's clock. |
 | **Status badge** | **Synthetic data** on the mock provider, otherwise the feed's name. |
@@ -362,6 +363,39 @@ tool's tooltip says the same):
   as the value area.
 - *Fib circles* and *Circle* are round on screen, so they change shape against
   the prices when you zoom.
+
+### VIX Term Structure
+
+The VX futures curve on the left, a volatility index's daily chart on the
+right ([screenshot](images/vix.png)).
+
+**Left: the term structure.** One point per monthly VX contract, labelled by
+month and days to expiry, joined by straight lines with the value printed at
+each point, as on cboe.com. The heading gives the **trade date**: the curve is
+end of day (CBOE's delayed intraday quotes refuse scripted clients, and Schwab
+does not quote VX futures), so during the session it is yesterday's curve. A
+hollow point is a contract that did not trade that day, plotted at its
+settlement. The chips above the chart read the front month, **M2 − M1**
+(positive is contango, negative backwardation) and **M1 − VIX**. Hover a
+contract for its expiry, settlement, change, previous close, day range,
+volume and open interest.
+
+The legend switches lines on and off, struck through when off, and is
+remembered: **Last**, **Settle**, **Previous close** and **Day range** (each
+contract's high-low bar with an open tick) for the futures; the **VIX9D, VIX,
+VIX3M, VIX6M, VIX1Y and VIXMO** levels as dashed horizontal lines; and
+**HV10/20/30**, the S&P 500's realised volatility. The scale always covers
+what is switched on, so a far-off line flattens the curve. With Schwab
+connected the index lines are live; without it they are CBOE's last close.
+The line under the legend says which. Bid and ask are listed but disabled:
+the end-of-day files do not carry them.
+
+**Right: the index chart.** Daily candles for **VIX1D** (or VIX9D, VIX,
+VIX3M, VIX6M) with the **200-week average** and **RSI 14** beneath, over
+1M to All. Both are computed over the index's whole history, so even 1M has
+no warm-up gap. Hover for any day's open, high, low, close and change. While
+Schwab has a newer print than CBOE's file, today's candle is live, marked
+**live**.
 
 ## 8. Time zone
 

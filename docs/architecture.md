@@ -32,6 +32,7 @@ whole surface live without a live OI feed, which does not exist at any price.
 |---|---|
 | `greeks.py` | Vectorized Black-Scholes. Black-76 via the exact `q = r` identity, so there is one code path. No scipy — `math.erf` vectorized is 0.14 ms for 2000 contracts. |
 | `breadth.py` | Exchange market internals from the `$ADVN`/`$DECN` symbol family, plus the counts-vs-net cross-check. |
+| `vix.py` | The VIX view. Reads CBOE's public VX settlement file, the per-contract history files and the index history files (`CboeFeed`, a per-URL cache with an injectable fetch, so tests serve canned CSV). Builds the term structure, index lines (live from a `QuoteProvider` when one is connected, else CBOE's close), HV10/20/30 from SPX, and the index chart's RSI 14 and 200-week average over full history. |
 | `bars.py` | Intraday OHLCV + VWAP. Optional: a provider that cannot serve bars raises `PriceHistoryUnavailable` and the UI states the reason. |
 | `history.py` | Chart range/interval vocabulary and the mapping onto the provider's period types, plus aggregation and the two limits that decide which intervals a range can offer. Owns every compromise between what was asked for and what can be served, and records each one in `plan.notes`. |
 | `indicators.py` | RSI + MA(20), MACD, ADX/DI, SMMA, Bollinger, ATR. Server-side so they can be tested — Wilder smoothing where Wilder specified it, conventional EMAs for MACD, population stdev for Bollinger. |
@@ -47,7 +48,7 @@ whole surface live without a live OI feed, which does not exist at any price.
 | `futures.py` | Continuous-futures roll dates (the Monday of expiry week) and back-adjustment for contract changes as thinkorswim defines it. Returns adjusted copies, so cached raw series are never altered. |
 | `store.py` | SQLite chain cache + `CachedProvider`, and the breadth sample table that accumulates the session A/D line. Also owns degradation policy: detecting a chain with no open interest, refusing to cache it, falling back to the last usable snapshot, and backing off before retrying. Not a scheduler. |
 | `crosscheck.py` | Diffs our greeks against the provider's; `--fit-rate` solves for the implied rate. |
-| `providers/` | `base.py` protocol, `mock.py` synthetic, `schwab.py` OAuth + chains. |
+| `providers/` | `base.py` protocol (plus the optional `PriceHistoryProvider`, `BreadthProvider` and `QuoteProvider`), `mock.py` synthetic, `schwab.py` OAuth + chains. The mock deliberately has no `get_quotes`: the VIX view must never put synthetic levels beside CBOE's real futures. |
 | `server.py` | FastAPI + SSE. |
 | `static/` | Both dashboards. No build step, no CDN, no chart library. `tz.js` is the display time zone every clock time goes through; display only, so sessions, anchors and roll dates stay in exchange time. |
 
@@ -167,13 +168,16 @@ bar, while the x-domain, pan, zoom and crosshair run on to the last future
 slot. Hovering a future date shows its date, projected price and the Moon,
 with OHLC left blank.
 
-### Three views
+### Four views
 
-The Chart view is independent of the exposure payload. It has its own symbol
-tabs, its own crosshair state and its own `[data-txhair]` markers, because the
-terminal chart's `hideCrosshair()` clears every `[data-xhair]` on the page.
-`render()` branches on all three views explicitly: a bare `else` would draw the
-hidden Columns view on every stream tick.
+The Chart and VIX views are independent of the exposure payload, and
+`load()` greys only the Terminal and Columns views while a chain loads. The
+Chart view has its own symbol tabs, its own crosshair state and its own
+`[data-txhair]` markers, because the terminal chart's `hideCrosshair()` clears
+every `[data-xhair]` on the page. The VIX view (`vix.js`) has no ticker at all,
+so the top-bar search is hidden and disabled there; its crosshair is its own
+`[data-vxhair]` group. `render()` branches on the exposure views explicitly: a
+bare `else` would draw the hidden Columns view on every stream tick.
 
 ### Terminal and Columns: two views over one dataset
 

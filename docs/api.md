@@ -12,6 +12,8 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `GET` | `/api/history` | Intraday OHLCV bars + VWAP (optional capability) |
 | `GET` | `/api/breadth` | Exchange market internals + session A/D line (optional) |
 | `GET` | `/api/technicals` | Chart view, 1m to weekly: averages, bands, Supertrend, profile, VAMS, signals (optional) |
+| `GET` | `/api/vix/term-structure` | VIX view: VX futures curve (end of day), index lines, HV10/20/30 |
+| `GET` | `/api/vix/index` | VIX view: daily candles of VIX1D (or VIX9D, VIX, VIX3M, VIX6M), RSI 14, 200-week average |
 | `POST` | `/api/refresh` | Force a chain pull, bypassing the cache |
 | `GET` | `/api/meta` | Instruments, families, valid parameter values, session |
 | `GET` | `/api/symbol` | What a typed ticker resolves to: registered or generic specs, and whether exposure is available |
@@ -561,6 +563,96 @@ plausible numbers.
  "reason": "no breadth symbols defined for 'NASDAQ'"}
 ```
 
+## `GET /api/vix/term-structure`
+
+Every monthly VX contract on the latest trade date, with the index lines and
+S&P 500 realised volatility drawn across it. No parameters.
+
+```bash
+curl "http://127.0.0.1:8420/api/vix/term-structure"
+```
+
+```jsonc
+{"available": true,
+ "trade_date": "2026-11-27",           // the session the curve is from
+ "contracts": [
+   {"symbol": "VX/Z6", "label": "Dec 2026", "month": "Dec", "year": 2026,
+    "expiry": "2026-12-16", "dte": 18,
+    "last": 22.95,                     // the day's final trade...
+    "last_source": "trade",            // ...or "settle" when it did not trade
+    "open": 25.3, "high": 25.3, "low": 22.75,
+    "settle": 22.8402, "prev_close": 25.35, "prev_settle": 25.0258,
+    "change": -2.1856,                 // settle - prev_settle
+    "volume": 94399, "open_interest": 160434,
+    "history_row": true}],             // false: CBOE's per-contract file not yet rebuilt
+ "indexes": [                          // VIX9D, VIX, VIX3M, VIX6M, VIX1Y, VIXMO
+   {"key": "VIX", "label": "VIX", "value": 23.81,
+    "source": "schwab",                // live quote, or "cboe" (last close)
+    "asof": "2026-11-27T18:15:00.353000+00:00",
+    "what": "30-day S&P 500 implied volatility"}],
+ "hv": [{"key": "HV10", "days": 10, "value": 35.89, "source": "cboe", "asof": "2026-11-27"}],
+ "summary": {"front": "VX/Z6", "m1": 22.95, "m2": 22.8, "m1_m2": -0.15, "m1_m2_pct": -0.654,
+             "m1_vix": -0.86, "vix": 23.81},
+ "unavailable": {"bid": "...", "ask": "..."},
+ "sources": {"futures": "...", "indexes": "Schwab live quotes", "hv": "..."},
+ "notes": [], "live_quotes": true, "provider": "schwab"}
+```
+
+**End of day by construction.** CBOE's delayed-quotes feed refuses scripted
+clients and Schwab does not quote CFE futures, so the futures come from CBOE's
+settlement file and per-contract history files (see
+[data sources](data-sources.md#vix-view-cboe-end-of-day-files)). Weekly VX
+contracts are left out. A contract that did not trade, or whose history file
+has not been rebuilt yet (between the settlement and about 01:00 ET), is
+plotted at its settlement price, and `notes` names it.
+
+**Each index line carries its own source and time.** With a provider that has
+live quotes (Schwab), the lines are live; otherwise, or for a symbol it does
+not return, they are CBOE's last close. When live lines sit beside a previous
+session's curve, `notes` says the gap mixes two moments. The mock provider has
+no live quotes on purpose, so nothing synthetic is ever drawn here. HV is
+close-to-close, sample standard deviation × √252 × 100.
+
+CBOE's files are cached server-side for ten minutes and the quotes for 15
+seconds. **Unavailability is a `200`** with `{"available": false, "reason": ...}`
+when no settlement file can be read; one contract or index file failing costs
+only that item.
+
+## `GET /api/vix/index`
+
+Daily candles for one VIX-family index, with RSI 14 (Wilder) and the 200-week
+simple average of weekly closes, the week in progress counting with its latest
+close.
+
+```bash
+curl "http://127.0.0.1:8420/api/vix/index?symbol=VIX1D&range=3M"
+```
+
+| Parameter | Default | Values |
+|---|---|---|
+| `symbol` | `VIX1D` | `VIX1D` `VIX9D` `VIX` `VIX3M` `VIX6M`; 400 otherwise |
+| `range` | `3M` | `1M` `3M` `6M` `1Y` `2Y` `5Y` `All`; 400 otherwise |
+
+```jsonc
+{"available": true, "symbol": "VIX1D", "label": "Cboe 1-Day Volatility Index",
+ "range": "3M", "interval": "1D",
+ "time": ["2026-08-28", ...], "open": [...], "high": [...], "low": [...], "close": [...],
+ "rsi": [...], "sma200w": [...],       // null where undefined, aligned with time
+ "live": false,                        // true: the last candle is Schwab's live quote
+ "last": {"time": "2026-11-27", "close": 25.55, "change": -13.81, "change_pct": -35.086,
+          "rsi": 51.1779, "sma200w": 15.5352},
+ "history": {"first": "2022-05-13", "last": "2026-11-27", "weeks": 238},
+ "source": "CBOE daily history file", "notes": [], "ranges": [...], "symbols": [...]}
+```
+
+From CBOE's daily history file, which starts at the index's launch. Both
+indicators are computed over all of it and then trimmed to `range`, so a short
+range has no warm-up edge. While a provider with live quotes has a print from
+a newer day than the file, that print becomes today's candle (`live: true`).
+Against TradingView on 2026-11-27, RSI 14 matches (51.18), and the 200-week
+average reads 15.54 here against TradingView's 15.56. **Unavailability is a
+`200`** with `{"available": false, "reason": ...}`.
+
 ## Browser URL parameters
 
 Every screen is linkable:
@@ -573,7 +665,7 @@ http://127.0.0.1:8420/?view=chart&chart=ES&chart_range=2Y&chart_interval=1D&char
 | Parameter | Values | Resolution order |
 |---|---|---|
 | `symbol` | any symbol, as `/api/symbol` reads it | URL → `SPX` |
-| `view` | `terminal` `columns` `chart` | URL → stored preference → `terminal` (a URL value is also stored) |
+| `view` | `terminal` `columns` `chart` `vix` | URL → stored preference → `terminal` (a URL value is also stored) |
 | `theme` | `light` `dark` | URL → stored preference → OS `prefers-color-scheme` |
 | `tz` | `exchange`, `local`, or any IANA zone | URL → stored preference → `exchange` (New York) |
 | `chart` | any symbol; `QQQ` `SPY` `USO` `ES` `NQ` have tabs | URL → stored preference → `QQQ` |

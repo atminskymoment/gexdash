@@ -233,6 +233,52 @@ it. A mismatch means a symbol is mapped to the wrong series — which would
 otherwise produce entirely plausible numbers, this project's recurring failure
 mode.
 
+### VIX view: CBOE end-of-day files
+
+The VIX view needs the VX futures curve, the VIX-family index levels and a
+daily history for VIX1D. What was tried on 2026-11-28, and what is used:
+
+| Source | What it gave | Used for |
+|---|---|---|
+| CBOE delayed-quotes API (`cdn.cboe.com/api/global/delayed_quotes/...`), what cboe.com's own term-structure chart draws from, 15 min delayed | A Cloudflare "Attention Required" page (HTTP 403) for any scripted client | Nothing. gexdash does not try to get past it |
+| Schwab `/quotes` for VX futures | `/VXZ26:XCBF` is listed by `/instruments`, but `/quotes` rejects it and every other spelling (`/VX`, `/VXZ26`, `/VXZ6`) as an invalid symbol. CME futures (`/ESZ26`) quote fine | Nothing |
+| CBOE settlement file, `www.cboe.com/us/futures/market_statistics/settlement/csv?dt=YYYY-MM-DD` | Every listed CBOE future with its expiry and settlement price, for one trade date | Which VX contracts exist, and their settlements |
+| CBOE per-contract history, `cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX/VX_<expiry>.csv` | A row per trade date: open, high, low, close (last trade), settle, change, volume, EFP, open interest | Last, open/high/low, previous close, volume, OI |
+| CBOE index history, `cdn.cboe.com/api/global/us_indices/daily_prices/<NAME>_History.csv` (redirects to `cdn-api.cboe.com`) | Daily OHLC since each index's launch: VIX from 1990, VIX1D from May 2022. VIXMO, SPX and VVIX are a close only | The VIX1D chart, index lines without Schwab, HV from SPX |
+| Schwab `/quotes` for `$VIX`, `$VIX1D`, `$VIX9D`, `$VIX3M`, `$VIX6M`, `$VIX1Y`, `$VIXMO` | Live quotes for all seven (`$VXMO` is not a symbol) | Live index lines and today's candle |
+| Schwab `/pricehistory` for `$VIX1D` | 6 bars for a 10-year daily request | Nothing |
+
+So **the curve is end of day**, and during the session it is the previous
+session's curve. Against cboe.com's chart for Nov 27, every one of the eight
+monthly "Last" values it showed matches the per-contract files' close (Dec
+22.950 … Jul 22.750; the files also list Aug). The VIX1D file matches
+TradingView's Nov 27 candle (O 25.39, H 27.55, L 24.20, C 25.55), and RSI 14 on
+it matches TradingView's 51.18. Two figures do not match:
+
+- **The 200-week average** reads 15.54 here and 15.56 on TradingView. It is the
+  textbook definition (200 weekly closes, the current week counting with its
+  latest close), so the gap is most likely TradingView's daily closes
+  differing slightly from CBOE's official file.
+- **The VIX line** in the cboe.com screenshot read 22.91, but VIX's low on Nov
+  27 was 23.81, so that value is not a Nov 27 print. Here the line is Schwab's
+  live VIX, or CBOE's close.
+
+Timing details the code handles:
+
+- The settlement file for a day exists only after that day's settlement, so
+  the latest one is found by walking back over weekdays from today.
+- The per-contract files are rebuilt overnight (about 01:00 ET). In between,
+  a contract has a settlement for the newest trade date but no row; it is
+  plotted at the settlement, and the payload says which contracts.
+- A contract that did not trade has zeros in its row, sometimes with
+  placeholder highs and lows (16.80 / 39.75 on a weekly with no volume). Those
+  are read as missing, never as prices. Weekly VX contracts are left out.
+
+Bid and ask are not in any of the end-of-day files, so the legend lists them
+disabled with that reason. The files are cached server-side for ten minutes.
+They are CBOE's free downloads, fetched by your machine for your own use;
+redistributing them is a separate question.
+
 ### Open interest can arrive empty
 
 Not a hypothetical. Schwab has served a complete, well-formed SPX chain of

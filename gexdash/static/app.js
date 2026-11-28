@@ -6,7 +6,9 @@
  *   columns   — panel-centric: market bias / spot+levels / zone / signal chart.
  *
  * A third view, "chart" (the technical chart), is drawn by technicals.js from
- * its own endpoint; this file mounts it and tells it when to redraw. The
+ * its own endpoint; this file mounts it and tells it when to redraw. A
+ * fourth, "vix" (the VX futures term structure beside a VIX-family index
+ * chart), is drawn by vix.js the same way. The
  * scripts load as tz.js, technicals.js, app.js and share one global scope;
  * every on-screen clock time goes through tz.js.
  *
@@ -323,7 +325,9 @@ function renderNoExposure(symbol, reason) {
  *  on failure the last good render stays on screen under an error notice. */
 async function load() {
   const host = activeMain();
-  host.classList.add("stale");
+  // Only the exposure views draw this payload; greying the Chart or VIX
+  // view while a chain loads would mark data as stale that is not.
+  if (state.view === "terminal" || state.view === "columns") host.classList.add("stale");
   try {
     const res = await fetch(`/api/exposure?${params()}`);
     const body = await res.json();
@@ -398,7 +402,7 @@ function notice(msg, isError, allowHtml) {
 
 /* --------------------------------------------------------------- render */
 
-const VIEWS = ["terminal", "columns", "chart"];
+const VIEWS = ["terminal", "columns", "chart", "vix"];
 /** The mounted view's container: #view-terminal, #view-columns or #view-chart. */
 const activeMain = () => $(`view-${state.view}`);
 
@@ -1851,10 +1855,13 @@ function setView(view, { reload = true } = {}) {
   uiShowSymbol(state.view === "chart" ? tech.symbol : state.symbol);
   $("f-symbol").placeholder = state.view === "chart" ? "Chart symbol" : "Search ticker";
 
+  // The VIX view has no ticker of its own to search for.
+  $("f-symbol").disabled = state.view === "vix";
+
   // A hidden container reports clientWidth 0, so every chart laid out while
   // the view was hidden has degenerate geometry. Switching must re-render,
   // not merely unhide.
-  if (reload && state.data && state.view !== "chart") render(state.data);
+  if (reload && state.data && state.view !== "chart" && state.view !== "vix") render(state.data);
   if (state.view === "terminal") {
     if (!state.bars) loadBars(); else renderPriceChart();
     if (!state.breadth) loadBreadth(); else renderInternals();
@@ -1864,6 +1871,14 @@ function setView(view, { reload = true } = {}) {
     startTechTimer();
   } else {
     stopTechTimer();
+  }
+  if (state.view === "vix") {
+    renderVix();
+    if (!vix.ts || !vix.ix) loadVix();
+    startVixTimer();
+  } else {
+    stopVixTimer();
+    vixTipHide();
   }
 }
 
@@ -1880,7 +1895,7 @@ uiInitSearch({
   commit: (sym) => (state.view === "chart" ? techSelectSymbol(sym) : selectSymbol(sym)),
 });
 
-["view-terminal-btn", "view-columns-btn", "view-chart-btn"].forEach((id) =>
+["view-terminal-btn", "view-columns-btn", "view-chart-btn", "view-vix-btn"].forEach((id) =>
   $(id).addEventListener("click", () => setView($(id).dataset.view)));
 
 ["chk-levels", "chk-vwap", "chk-fit"].forEach((id) =>
@@ -2019,6 +2034,7 @@ $("btn-theme").addEventListener("click", () => {
   root.dataset.theme = isDark ? "light" : "dark";
   storeSet("gexdash-theme", root.dataset.theme);
   if (state.view === "chart") renderTechnicals();
+  else if (state.view === "vix") renderVix();
   else if (state.data) render(state.data);
 });
 
@@ -2034,6 +2050,7 @@ tzOnChange(() => {
   fillZonePicker();
   renderClock();
   if (state.view === "chart") renderTechnicals();
+  else if (state.view === "vix") renderVix();
   else if (state.view === "terminal" && state.bars) renderPriceChart();
 });
 $("f-tz").addEventListener("change", (e) => {
@@ -2060,6 +2077,7 @@ new ResizeObserver(([entry]) => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (state.view === "chart") renderTechnicals();
+    else if (state.view === "vix") renderVix();
     else if (state.data) render(state.data);
     else if (state.view === "terminal" && state.bars) renderPriceChart();
   }, 150);
@@ -2067,6 +2085,7 @@ new ResizeObserver(([entry]) => {
 
 uiInit();
 initTechnicals();
+initVix();
 drawInit("terminal", $("price-chart"));
 drawToolbar($("draw-bar-terminal"), $("price-chart"), $("draw-frame-terminal"));
 setView(urlParams.get("view") || storeGet("gexdash-view") || "terminal", { reload: false });

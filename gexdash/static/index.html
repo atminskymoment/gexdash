@@ -21,6 +21,7 @@
     <button class="nav-item" id="view-terminal-btn" data-view="terminal" aria-label="Terminal" data-tip="Terminal" data-tip-side="right" data-tip-when="rail"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2.5"/><path d="M3 7.5h14M7 11l2 1.5L7 14"/></svg><span class="nav-label">Terminal</span></button>
     <button class="nav-item" id="view-columns-btn" data-view="columns" aria-label="Columns" data-tip="Columns" data-tip-side="right" data-tip-when="rail"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2.5"/><path d="M7.7 3.5v13M12.3 3.5v13"/></svg><span class="nav-label">Columns</span></button>
     <button class="nav-item" id="view-chart-btn" data-view="chart" aria-label="Chart" data-tip="Chart" data-tip-side="right" data-tip-when="rail"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 4v12M10 6v9M15 3v10"/><rect x="3.6" y="7" width="2.8" height="5" rx=".8"/><rect x="8.6" y="8" width="2.8" height="4" rx=".8"/><rect x="13.6" y="5" width="2.8" height="5" rx=".8"/></svg><span class="nav-label">Chart</span></button>
+    <button class="nav-item" id="view-vix-btn" data-view="vix" aria-label="VIX Term Structure" data-tip="VIX Term Structure" data-tip-side="right" data-tip-when="rail"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 15c2.5-5 5-6.5 7-6.5s4.5-1.5 7-4"/><path d="M3 11.5h14" stroke-dasharray="1.5 2.5"/><circle cx="10" cy="8.5" r="1.3" fill="currentColor" stroke="none"/></svg><span class="nav-label">VIX Term Structure</span></button>
   </nav>
   <div class="nav-sep" role="separator"></div>
   <nav class="nav" aria-label="More">
@@ -323,6 +324,33 @@
   </section>
 </main>
 
+<!-- ═══════════════════════════ VIX VIEW ════════════════════════════════ -->
+<!-- The VX futures term structure beside a VIX-family index chart, drawn by
+     vix.js from /api/vix/term-structure and /api/vix/index. Independent of
+     the exposure payload and of the header ticker, which this view hides. -->
+<main id="view-vix" class="vixview" hidden>
+  <section class="card vix-card" aria-labelledby="vix-ts-title">
+    <h2><span id="vix-ts-title">VIX futures term structure</span> <span class="muted small" id="vix-ts-asof"></span></h2>
+    <div class="vix-chips" id="vix-ts-chips"></div>
+    <div class="vix-plot" id="vix-ts-chart"></div>
+    <div class="vix-legend" id="vix-ts-legend" role="group" aria-label="Series and lines"></div>
+    <div class="muted small vix-notes">
+      <div id="vix-ts-sub"></div>
+      <div id="vix-ts-notes"></div>
+    </div>
+  </section>
+  <section class="card vix-card" aria-label="Volatility index chart">
+    <div class="tech-toolbar">
+      <div class="seg" id="vix-ix-symbols" role="tablist" aria-label="Index"></div>
+      <span class="grow"></span>
+      <div class="seg" id="vix-ix-ranges" role="tablist" aria-label="Range"></div>
+    </div>
+    <div class="vix-ix-legend" id="vix-ix-legend" aria-live="off"></div>
+    <div class="vix-plot" id="vix-ix-chart"></div>
+    <div class="muted small vix-notes" id="vix-ix-notes"></div>
+  </section>
+</main>
+
 <div class="card exposure-only" id="tableview-card" hidden>
   <h2>
     All strikes <span class="muted small" id="tableview-count"></span>
@@ -343,12 +371,13 @@
 <div class="tooltip" id="tooltip"></div>
 <div class="ui-tip" id="ui-tip" role="tooltip" hidden></div>
 
-<!-- tz.js, ui.js, astro.js, draw.js and technicals.js only define functions; app.js runs startup. -->
+<!-- tz.js, ui.js, astro.js, draw.js, technicals.js and vix.js only define functions; app.js runs startup. -->
 <script src="/static/tz.js"></script>
 <script src="/static/ui.js"></script>
 <script src="/static/astro.js"></script>
 <script src="/static/draw.js"></script>
 <script src="/static/technicals.js"></script>
+<script src="/static/vix.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

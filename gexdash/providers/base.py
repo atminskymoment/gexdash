@@ -80,6 +80,22 @@ class BreadthProvider(Protocol):
         ...
 
 
+@runtime_checkable
+class QuoteProvider(Protocol):
+    """**Optional** capability: live quotes for a batch of symbols.
+
+    Used by the VIX view for the index levels (``$VIX``, ``$VIX9D``, ...)
+    and today's candle. The mock provider deliberately does not implement
+    it: without live quotes the view falls back to CBOE's real end-of-day
+    files, where synthetic levels would sit beside real futures prices.
+    """
+
+    def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
+        """``{symbol: {"last", "open", "high", "low", "time"}}`` for each
+        symbol the provider carries; the rest are left out."""
+        ...
+
+
 class ProviderError(RuntimeError):
     """Raised when a provider cannot serve a request."""
 

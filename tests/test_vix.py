@@ -329,7 +329,10 @@ class Quoting(MockProvider):
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
+    # The endpoints take no date, and the settlement search looks back only a
+    # week, so the fixture files go stale without this.
+    monkeypatch.setattr(vix, "exchange_today", lambda: TODAY)
     set_provider(CachedProvider(MockProvider(), ChainStore(tmp_path / "v.db")))
     set_cboe(_feed())
     with TestClient(app) as c:

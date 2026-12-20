@@ -241,7 +241,7 @@ from it. Checked on 2026-12-19:
 | Source | What it has | Used for |
 |---|---|---|
 | SqueezeMetrics `DIX.csv`, the CSV button at `squeezemetrics.com/monitor/dix` | S&P 500 GEX, daily from 2011-05-02 | SPX, imported by hand: their terms rule out systematic retrieval |
-| Chains stored in `chains.db` | One point per session a chain was fetched in | QQQ, and SPX's second tab |
+| Chains stored in `chains.db` | One point per session a chain was fetched in; SPX, SPY, NDX and QQQ are fetched every trading day gexdash is running | QQQ, and SPX's second tab |
 | Nomura's "SPX Gamma, History (Dealer Agg)" | Client research, no public data | Nothing. Read off a screenshot of it, SqueezeMetrics has the same sign on about 78% of days since 2019, with a correlation of only about 0.3 |
 | A free daily QQQ history | None found | |
 

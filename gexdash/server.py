@@ -39,17 +39,18 @@ import asyncio
 import json
 import os
 import time
-from datetime import datetime, timezone
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cycles, exposure, futures, gamma, instruments, interpretation, pbars, studies, technicals, vix
+from . import autosave, cycles, exposure, futures, gamma, instruments, interpretation, pbars, playbook, studies, technicals, vix
 from .exposure import EXPIRY_WINDOWS, ExposureConfig
 from .providers import build_provider
-from .sessions import market_phase, trim_sessions
+from .sessions import EXCHANGE_TZ, market_phase, trim_sessions
 from .breadth import FAMILY_EXCHANGE, symbols_for_family
 from .history import capability_matrix, resolve as resolve_plan
 from .providers.base import (
@@ -60,11 +61,37 @@ from .providers.base import (
     ProviderError,
     QuoteProvider,
 )
-from .store import CachedProvider, ChainStore
+from .store import CachedProvider, ChainStore, _has_open_interest
 
 STATIC_DIR = Path(__file__).parent / "static"
 
-app = FastAPI(title="gexdash", version="0.1.0", docs_url="/api/docs")
+#: How often to look for option chains that are due to be saved.
+_AUTOSAVE_SECONDS = 60.0
+_saver = autosave.ChainSaver()
+
+
+async def _autosave_loop() -> None:
+    while True:
+        await asyncio.sleep(_AUTOSAVE_SECONDS)
+        if autosave.slot(datetime.now(timezone.utc)) is None or not autosave.symbols():
+            continue
+        try:
+            await asyncio.to_thread(_saver.run, get_provider())
+        except Exception as exc:        # a full disk today must not end tomorrow's
+            autosave.log.warning("Option chains not saved: %s", str(exc)[:200])
+
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    """Save the day's option chains (autosave.py) for as long as the server runs."""
+    task = asyncio.create_task(_autosave_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(title="gexdash", version="0.1.0", docs_url="/api/docs", lifespan=_lifespan)
 
 _lock = asyncio.Lock()
 _provider: CachedProvider | None = None
@@ -96,6 +123,8 @@ def set_provider(provider: CachedProvider) -> None:
     _breadth_cache.clear()
     _tech_cache.clear()
     _vix_quote_cache.clear()
+    _play_cache.clear()
+    _play_chains.clear()
 
 
 def _config(
@@ -716,6 +745,125 @@ async def api_technicals(
         "plan": plan.to_dict(),
         "caps": technicals.capabilities(),
     })
+    return payload
+
+
+# ---------------------------------------------------------------------
+# Playbook (playbook.py)
+# ---------------------------------------------------------------------
+
+#: Symbol -> (when built, payload). Two views and several tabs share one card.
+_PLAY_TTL_SECONDS = 30.0
+_play_cache: dict[str, tuple[float, dict]] = {}
+#: Symbol -> (trading day, source key, its chain, the saved ones), kept once
+#: the day's plan is fixed, so a chain refetched at midday cannot move it.
+_play_chains: dict[str, tuple] = {}
+_play_lock = asyncio.Lock()
+
+
+async def _play_bars(inst, source, range_key: str, interval: str, session: str | None = None, adjust: bool = True):
+    """Bars on the symbol's longest session, shared with the charts through
+    ``_tech_bars`` and, with ``adjust``, adjusted for contract changes.
+    Returns (bars, the session's date shift)."""
+    session = session or ("futures" if inst.is_future else "rth" if inst.quote_symbol.startswith("$") else "eth")
+    plan, _ = technicals.plan_for(range_key, interval, session=session)
+    bars, _ = await _tech_bars(inst, source, plan)
+    if adjust and inst.quarterly_rolls:
+        bars, _ = await asyncio.to_thread(futures.back_adjust, bars)
+    return bars, technicals.SESSIONS[session]["date_shift"]
+
+
+def _saved_chains(provider: CachedProvider, inst):
+    """``day -> the chain stored on that trading day``, or None, read from the
+    database once: a past day's chain does not change."""
+    found: dict[date, object] = {}
+
+    def on(day: date):
+        if day not in found:
+            found[day] = autosave.saved_chain(provider.store, inst.key, day)
+        return found[day]
+    return on
+
+
+async def _play_build(inst) -> dict:
+    """The card, read from the first of the symbol's option sources whose
+    chain is current. An old chain would state yesterday's greeks as today's."""
+    provider = get_provider()
+    source = getattr(provider, "provider", provider)
+    if not isinstance(source, PriceHistoryProvider):
+        return {"available": False, "reason": f"the {provider.name} provider does not supply price history"}
+    try:
+        five, shift = await _play_bars(inst, source, "5D", "5m")
+        daily, _ = await _play_bars(inst, source, "1Y", "1D")
+        swings, _ = await _play_bars(inst, source, "1Y", "1D", adjust=False)
+    except _NoBars as exc:
+        return {"available": False, "reason": f"price history did not load: {exc}"}
+    vix_bars = None
+    if playbook.uses_vix(inst.key):
+        try:
+            vix_bars, _ = await _play_bars(_resolve("$VIX"), source, "5D", "5m", session="eth")
+        except _NoBars:
+            pass                        # the vanna check says it was not judged
+
+    day = playbook.session_day(five, shift)
+    held, why = _play_chains.get(inst.key), []
+    for key in ([held[1]] if held and held[0] == day else playbook.sources(inst.key)):
+        src = _resolve(key)
+        if held and held[0] == day:
+            chain, history = held[2:]
+        else:
+            if src.exposure_unavailable:
+                why.append(f"{key}: {src.exposure_unavailable}")
+                continue
+            try:
+                async with _lock:
+                    chain = await asyncio.to_thread(provider.get_chain, src, max_dte=60)
+            except Exception as exc:    # this source is out; the next may not be
+                why.append(f"{key}: {str(exc)[:160]}")
+                continue
+            if chain.meta.get("stale") or chain.meta.get("oi_unavailable"):
+                why.append(f"{key}: {chain.meta.get('degraded_reason') or 'the chain is out of date'}")
+                continue
+            history = _saved_chains(provider, src)
+        try:
+            src_five = None if src.key == inst.key else (await _play_bars(src, source, "5D", "5m"))[0]
+            card = await asyncio.to_thread(
+                playbook.build, inst.key, five=five, daily=daily, swings=swings, shift_hours=shift, chain=chain, source=src.key,
+                source_five=src_five, history=history, vix=vix_bars)
+        except (_NoBars, ValueError) as exc:
+            why.append(f"{key}: {exc}")
+            continue
+        if card.get("fixed"):
+            _play_chains[inst.key] = (day, src.key, chain, history)
+        saved = await asyncio.to_thread(autosave.saved_at, provider.store, src.key, day)
+        return {**card, "synthetic": bool(chain.meta.get("synthetic")),
+                "saved": saved.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") if saved else None}
+    return {"available": False, "reason": "No current option chain to read. " + "; ".join(why)}
+
+
+@app.get("/api/playbook")
+async def api_playbook(symbol: str = Query("ES")):
+    """A GEX analyst's read, by rule: greek checks, first target, volume check, extension zone.
+
+    Four greek checks on the next expiry (gamma with its flip, the `trigger`; delta; vanna with VIX;
+    charm against the previous afternoon) give the `stance`, re-read all day. Each of `scenarios` has
+    the first `target` (the biggest call or put gamma strike 0.25 to 2 daily moves away), the `volume`
+    behind the move, and the extension `zone` (61.8% to 78.6% back through the year's big swing).
+    Those levels are fixed at 09:20 ET and then tracked.
+
+    ES and SPX are read from SPX options, or SPY's when SPX has no current chain; NQ and NDX from NDX
+    or QQQ. The chances come from distance, time and volatility, not from the greeks.
+
+    Returns 200 with `{"available": false, "reason": ...}` when bars or a current chain are missing;
+    404 for a malformed symbol.
+    """
+    inst = _resolve(symbol)
+    async with _play_lock:
+        cached = _play_cache.get(inst.key)
+        if cached and time.monotonic() - cached[0] < _PLAY_TTL_SECONDS:
+            return cached[1]
+        payload = {"symbol": inst.key, **await _play_build(inst)}
+        _play_cache[inst.key] = (time.monotonic(), payload)
     return payload
 
 

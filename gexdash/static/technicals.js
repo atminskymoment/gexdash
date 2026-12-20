@@ -563,16 +563,18 @@ async function loadTechnicals() {
   tech.data = { ...body, symbol: body.symbol || tech.symbol };
   if (!same) { tech.zoom = null; tech.yRange = null; }
   else if (!tech.drag && tech.geom) tech.zoom = techFollow(tech.zoom, tech.geom.hi, prev.close.length, body.close.length);
+  if (state.view === "chart" && play.wanted.chart !== tech.symbol) loadPlaybook("chart");
   if (state.view === "chart") renderTechnicals();
 }
 
 /** The Chart view's refresh timer, started by setView() while it is mounted.
- *  Ticks every 30s and skips while the tab is hidden; daily and weekly
+ *  Ticks every 30s and skips while the tab is hidden or the market is closed
+ *  for the weekend (hours.js); daily and weekly
  *  charts reload only once 55s have passed since the last load. */
 function startTechTimer() {
   stopTechTimer();
   tech.timer = setInterval(() => {
-    if (state.view !== "chart" || document.hidden) return;
+    if (state.view !== "chart" || document.hidden || mktPaused()) return;
     if (!techIsIntraday(tech.interval) && Date.now() - tech.loadedAt < TECH_DAILY_RELOAD_MS) return;
     loadTechnicals();
   }, TECH_TICK_MS);

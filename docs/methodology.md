@@ -295,6 +295,21 @@ Three rules the text holds to:
    without knowing the instrument. Distances are percentages of spot, so they
    carry unchanged between SPY and NDX.
 
+Which way vanna and charm make dealers trade follows from the same arithmetic
+as gamma: when dealer delta rises they sell to stay hedged, and when it falls
+they buy. So negative charm is buying as time passes, and positive vanna is
+buying as volatility falls. Until 2026-12-20 the text had both reversed; a test
+now re-prices a hedge a day later and a vol point higher and checks the words.
+Other dashboards label charm the opposite way, which the reading says.
+
+The [Playbook](how-to-use.md#playbook) is separate because it breaks rule 1: it
+names a target and a zone, as the analyst it copies does. Its chances come only
+from distance, time and volatility. Its volume check was tested on 1,021 cases
+where price first moved 0.75 daily moves in regular hours (32 symbols, April to
+December 2026): strong volume went with another half-day's move the same day 39%
+of the time against 32% without it (difference −1 to +15 points), and with no
+difference over the next 10 days (50% against 54%).
+
 Proximity to a level is banded at **0.35%** of spot ("at") and **2%**
 ("near"). These are labelling choices, not measurements — 0.35% is roughly a
 quiet index day's range — so the exact distance always prints beside the label

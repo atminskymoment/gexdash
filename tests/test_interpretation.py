@@ -8,6 +8,7 @@ against constructed inputs where the right answer is known.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from gexdash import interpretation
@@ -202,3 +203,31 @@ def test_a_flat_surface_is_described_as_flat_rather_than_directional():
     assert "nets to zero" in _reading(out, "dex")["meaning"]
     # No charm sentence when there is no charm to describe.
     assert not any("Charm adds" in s for s in out["synthesis"])
+
+
+# ----------------------------------------------------------------------
+# Which way vanna and charm make dealers trade
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("strike, right, sign", [(106, 1, 1), (94, -1, -1), (94, 1, 1), (106, -1, -1)])
+def test_vanna_and_charm_flows_match_a_repriced_hedge(strike, right, sign):
+    """Regression: both were described backwards. A dealer whose delta rises
+    must sell to stay flat, so the words are checked against a book re-priced
+    a day later and a vol point higher."""
+    from gexdash.greeks import black_scholes
+
+    def delta(t, vol):
+        return sign * float(np.ravel(black_scholes(100.0, strike, t, vol, right, r=0.04, q=0.01).delta)[0])
+
+    base = delta(10 / 365, 0.2)
+    later, higher = delta(9 / 365, 0.2) - base, delta(10 / 365, 0.21) - base
+    out = build(_payload(totals={"gex": 1.0, "dex": 1.0, "vanx": higher, "cex": later}))
+    assert ("dealers sell" in _reading(out, "cex")["meaning"]) == (later > 0)
+    assert ("dealers buy back" in _reading(out, "cex")["meaning"]) == (later < 0)
+    assert ("dealers sell into a vol spike" in _reading(out, "vanx")["meaning"]) == (higher > 0)
+    assert any(f"Charm adds a {'drag' if later > 0 else 'bid'}" in s for s in out["synthesis"])
+
+
+def test_charm_says_that_other_dashboards_label_it_the_other_way():
+    assert "disagree" in _reading(build(_payload()), "cex")["caveat"]

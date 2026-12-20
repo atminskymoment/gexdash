@@ -16,6 +16,7 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `POST` | `/api/studies/validate` | Parse a script without saving it: its plots and inputs, or the error's line and column |
 | `GET` | `/api/vix/term-structure` | VIX view: VX futures curve (end of day), index lines, HV10/20/30 |
 | `GET` | `/api/vix/index` | VIX view: daily candles of VIX1D (or VIX9D, VIX, VIX3M, VIX6M), RSI 14, 200-week average |
+| `GET` | `/api/playbook` | The Playbook card: greek checks, first target, volume check, extension zone |
 | `GET` | `/api/gamma/history` | Gamma History view: net dealer gamma per day, SPX or QQQ |
 | `POST` | `/api/gamma/import` | Replace a symbol's imported gamma history with a CSV |
 | `POST` | `/api/refresh` | Force a chain pull, bypassing the cache |
@@ -517,6 +518,36 @@ the chances of touching `tip` and `opp` in the next four trading hours (null
 once ended; `opp_chance_4h` also once `opp` was reached), and `chance_4h_start`
 is what both were when the p-bar was confirmed. `forming` is true until the bar that
 confirms the p-bar has closed.
+
+## `GET /api/playbook`
+
+The [Playbook card](how-to-use.md#playbook): one analyst's read of the greeks, by
+rule (`playbook.py`). `symbol` defaults to `ES`. Cached for 30 seconds.
+
+```jsonc
+{"available": true, "symbol": "ES", "source": "SPY", "scale": 10.13431,   // strikes x scale = symbol prices
+ "day": "2026-12-18", "fixed": true,         // false until 09:20 ET: the levels still move
+ "time": "2026-12-18T14:20:00", "price": 7255.25, "last": 7373.0, "daily_move": 78.2,   // levels made at time, price
+ "expiry": "2026-12-18",                     // the options the greeks are read from
+ "stance": {"side": 1, "bull": 4, "bear": 0, "of": 4, "trap": false, "label": "Fully bullish"},   // side: 1, 0 or -1
+ "checks": [{"key": "gex", "label": "Gamma", "state": 1, "value": 2.35e9, "was": 1.521e10,
+             "show": "+$2.4B", "text": "…", "note": "…"}],                   // gex, delta, vanna, charm; at `last`
+ "trigger": {"price": 7228.3, "side": 1, "above": true},                    // the gamma flip, or null
+ "reference": {"day": "2026-12-17", "expiry": "2026-12-17"},                // `was`, at 15:20 ET; null without a saved chain
+ "scenarios": [{                             // one for the stance's side; both when mixed
+   "side": 1, "state": "hit",                // waiting | hit | zone
+   "target": {"price": 7347.37, "strike": 725.0, "daily_moves": 1.18, "why": "…",
+              "chance_4h_start": 6.5, "chance_4h": null, "hit_time": "2026-12-18T16:00:00"},
+   "volume": {"pace": 1.12, "share": 0.647, "strong": false, "at_hit": true},
+   "zone": {"near": 7499.65, "far": 7672.09, "start": 7897.5, "start_day": "2026-10-06",   // the swing retraced
+            "turn": 6898.0, "turn_day": "2026-11-20", "reached_time": null, "chance_10d": 62.0}
+ }],
+ "read": ["…"], "notes": ["…"], "params": {…}, "synthetic": false,
+ "saved": "2026-12-18T20:20:41"              // when today's chain was stored for tomorrow (UTC), or null}
+```
+
+`target`, `volume` and `zone` are null when there is none. With no bars or no
+current chain it is `{"available": false, "reason": "…"}`, still with a 200.
 
 ## User studies: `/api/studies`
 

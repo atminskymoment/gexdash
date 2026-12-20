@@ -114,15 +114,15 @@ def _dex_reading(dex: float, dealer_sign: str) -> dict:
 def _vanna_reading(vanx: float) -> dict:
     if vanx > 0:
         meaning = (
-            "Dealer delta rises as implied volatility rises. A vol spike "
-            "mechanically adds buying and a vol collapse removes it, so this "
-            "flow tends to support a market whose vol is falling."
+            "Dealer delta rises as implied volatility rises, so dealers sell "
+            "into a vol spike and buy back as vol falls. That supports a "
+            "market whose vol is falling and adds to a shock."
         )
     elif vanx < 0:
         meaning = (
-            "Dealer delta falls as implied volatility rises, so a vol spike "
-            "mechanically adds selling — the flow reinforces a shock rather "
-            "than cushioning it."
+            "Dealer delta falls as implied volatility rises, so dealers buy "
+            "into a vol spike and sell as vol falls. That cushions a shock "
+            "rather than reinforcing it."
         )
     else:
         meaning = "Dealer delta is insensitive to a change in implied volatility."
@@ -133,20 +133,24 @@ def _vanna_reading(vanx: float) -> dict:
 def _charm_reading(cex: float) -> dict:
     if cex > 0:
         meaning = (
-            "Dealer delta grows as time passes, so the passage of time alone "
-            "generates buying. It concentrates into expiry and is largest on "
+            "Dealer delta grows as time passes, so dealers sell to stay "
+            "hedged even if price stands still. It concentrates into expiry and is largest on "
             "expiry days."
         )
     elif cex < 0:
         meaning = (
-            "Dealer delta decays as time passes, so the passage of time alone "
-            "generates selling. It concentrates into expiry and is largest on "
+            "Dealer delta decays as time passes, so dealers buy back their "
+            "hedges even if price stands still. It concentrates into expiry and is largest on "
             "expiry days."
         )
     else:
         meaning = "Dealer delta is not decaying materially with time."
+    caveat = (
+        "Dashboards disagree on this sign: many call negative charm selling "
+        "pressure. This is what the hedge has to do when dealer delta changes."
+    ) if cex else None
     return _reading("cex", "Net charm", cex,
-                    "pos" if cex > 0 else "neg" if cex else "flat", meaning)
+                    "pos" if cex > 0 else "neg" if cex else "flat", meaning, caveat)
 
 
 def _level_readings(spot: float, levels: dict) -> list[dict]:
@@ -281,7 +285,7 @@ def _synthesis(spot, totals, levels, regime, dealer_sign) -> list[str]:
     if cex:
         lines.append(
             "Charm adds a "
-            + ("bid" if cex > 0 else "drag")
+            + ("bid" if cex < 0 else "drag")
             + " that builds with the clock rather than with price, so it shows up "
             "as late-session drift and is strongest into expiry."
         )

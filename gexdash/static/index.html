@@ -61,6 +61,7 @@
     <span class="dotsep" aria-hidden="true">·</span>
     <span id="clock-phase" class="phase">—</span>
     <span id="clock-next" class="muted"></span>
+    <span id="clock-opens" class="badge tone-neutral" hidden></span>
   </div>
 
   <span class="grow"></span>
@@ -169,6 +170,8 @@
           <div id="indicator-panes"></div>
         </div>
       </div>
+
+      <details id="play-terminal" class="play empty"><summary></summary><div class="play-body"></div></details>
 
       <section id="reading" class="reading" hidden>
         <div class="reading-head">
@@ -327,6 +330,7 @@
       </div>
     </div>
     <div class="muted small" id="tech-note"></div>
+    <details id="play-chart" class="play empty"><summary></summary><div class="play-body"></div></details>
     <div class="draw-frame" id="draw-frame-tech">
       <div class="draw-bar" id="draw-bar-tech" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
       <div class="tech-wrap draw-area">
@@ -448,12 +452,14 @@
 
 <!-- tz.js, ui.js, astro.js, draw.js, technicals.js, vix.js and gammahist.js only define functions; app.js runs startup. -->
 <script src="/static/tz.js"></script>
+<script src="/static/hours.js"></script>
 <script src="/static/ui.js"></script>
 <script src="/static/astro.js"></script>
 <script src="/static/draw.js"></script>
 <script src="/static/technicals.js"></script>
 <script src="/static/studies.js"></script>
 <script src="/static/pbars.js"></script>
+<script src="/static/playbook.js"></script>
 <script src="/static/vix.js"></script>
 <script src="/static/gammahist.js"></script>
 <script src="/static/app.js"></script>

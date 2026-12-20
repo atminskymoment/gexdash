@@ -192,7 +192,7 @@ async function loadVixIndex() {
 
 function startVixTimer() {
   stopVixTimer();
-  vix.timer = setInterval(() => { if (state.view === "vix" && !document.hidden) loadVix(); }, VIX_TICK_MS);
+  vix.timer = setInterval(() => { if (state.view === "vix" && !document.hidden && !mktPaused()) loadVix(); }, VIX_TICK_MS);
 }
 
 function stopVixTimer() {

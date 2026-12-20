@@ -87,6 +87,13 @@ def touch_chance(tip: float, price: float, daily_vol: float, sessions_left: floa
     return min(99.0, max(1.0, 100.0 * math.erfc(x / math.sqrt(2.0))))
 
 
+def daily_vol(close: np.ndarray, per_day: float, p: PBarParams) -> float:
+    """A session's typical move (log), from the last ``vol_bars`` bars; 0.0
+    with under 100 of them."""
+    returns = np.diff(np.log(close))[-p.vol_bars:] if len(close) > 1 else np.array([])
+    return math.sqrt(float(np.mean(returns ** 2)) * per_day) if len(returns) >= 100 else 0.0
+
+
 class _Travel:
     """How far price usually travels in the next four trading hours.
 
@@ -212,8 +219,7 @@ def find(bars, *, shift_hours: float, params: PBarParams | None = None,
         reach[1][-1], reach[-1][-1] = top[-1], bottom[-1]
 
     per_day = n / max(len(order), 1)
-    returns = np.diff(np.log(c))[-p.vol_bars:] if n > 1 else np.array([])
-    vol = math.sqrt(float(np.mean(returns ** 2)) * per_day) if len(returns) >= 100 else 0.0
+    vol = daily_vol(c, per_day, p)
     now_s = (now or datetime.now(timezone.utc)).timestamp()
     last_open = int(bars.time[-1].astype("datetime64[s]").astype("int64")) if n else 0
 

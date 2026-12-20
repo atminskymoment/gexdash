@@ -350,7 +350,7 @@ months. Intraday history is shorter than daily, so each bar size fetches
 its longest range plus about 1,000 bars of warm-up. Where SMMA 200 still
 had too little history at the left edge (4-hour bars), the chart says so.
 The 3M/52W levels come from daily bars on every bar size. Intraday charts
-refresh every 30 seconds.
+refresh every 30 seconds, and stop over the weekend.
 
 ES and NQ are **adjusted for contract changes** by default, as thinkorswim's
 option of that name does. Before each quarterly roll (the Monday of expiry
@@ -469,6 +469,7 @@ gexdash/
   breadth.py      exchange market internals from the $ADVN/$DECN symbol family
   vix.py          VIX view: CBOE's VX settlement and history files, index lines, HV, the index chart
   gamma.py        Gamma History view: net gamma per stored chain, and the imported CSV
+  playbook.py     Playbook card: an analyst's read of the greeks by rule -- checks, target, volume, zone
   pbars.py        Chart view: P-Bars pane, stray-wick targets with the day each one closed
   greeks.py       vectorized Black-Scholes; Black-76 via the q = r identity
   american.py     CRR binomial — bounds the SPY/QQQ approximation error
@@ -477,11 +478,12 @@ gexdash/
   chain.py        option chain as parallel numpy arrays
   instruments.py  per-instrument specs
   sessions.py     US exchange session dates and market phase
+  autosave.py     saves the index option chains each trading day while the server runs
   store.py        SQLite chain cache, CachedProvider, degraded-feed policy
   crosscheck.py   diff our greeks against the provider's
   server.py       FastAPI + SSE
   providers/      mock (synthetic) and schwab
-  static/         dashboard + ui.js + technicals.js + pbars.js + vix.js + gammahist.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
+  static/         dashboard + ui.js + technicals.js + pbars.js + playbook.js + vix.js + gammahist.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
 docs/             how-to-use · api · methodology · data-sources · architecture
   images/         the guide's screenshots (synthetic data)
   media/          the narrated tour (MP4 + subtitles) and the README preview GIF

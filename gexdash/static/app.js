@@ -290,7 +290,7 @@ async function selectSymbol(raw) {
     renderNoExposure(info.symbol, info.exposure.reason);
   } else if (state.stream) startStream();
   else load();
-  if (state.view === "terminal") { loadBars(); loadBreadth(); }
+  if (state.view === "terminal") { loadBars(); loadBreadth(); loadPlaybook("terminal"); }
 }
 
 /** The exposure panels when the symbol on screen has no exposure payload:
@@ -484,10 +484,26 @@ function renderHeader(d) {
 function renderClock() {
   $("clock-label").textContent = tzIsExchange() ? "Market time" : "Time";
   $("clock-tz").textContent = tzTag();
+  renderOpens();
   if (state.clockSkew == null) return;
   $("clock-time").textContent = tzHMS(new Date(Date.now() + state.clockSkew));
 }
 setInterval(renderClock, 1000);
+
+/** Over the weekend, the time left until the market opens and refreshing
+ *  starts again, in place of the session phase. Also parks a running stream
+ *  when the market closes and starts a parked one when it opens. */
+function renderOpens() {
+  const now = mktNow(), opens = mktReopens(now), el = $("clock-opens");
+  el.hidden = opens === null;
+  $("clock-phase").hidden = $("clock-next").hidden = opens !== null;
+  if (opens !== null) {
+    const at = new Date(opens);
+    el.innerHTML = `<span class="opens-more">Refresh paused ·&nbsp;</span>market opens in ${mktLeft(opens - now)}`;
+    el.dataset.tip = `Closed for the weekend. Automatic refresh starts again when futures open, ${tzStamp(at)} ${tzTag(at)}. Reloading or picking a symbol still works.`;
+  }
+  if (state.stream && !!state.stream.parked !== (opens !== null)) startStream();
+}
 
 /** The strip under the header: strike range and count, contracts, exercise
  *  style and multiplier (or the instrument's warning note), and the OI date,
@@ -1956,6 +1972,7 @@ function setView(view, { reload = true } = {}) {
   } else {
     stopTechTimer();
   }
+  if (PLAY_HOSTS[state.view]) { renderPlaybook(state.view); loadPlaybook(state.view); }
   if (state.view === "vix") {
     renderVix();
     if (!vix.ts || !vix.ix) loadVix();
@@ -2068,6 +2085,16 @@ $("btn-refresh").addEventListener("click", async () => {
  *  only while the Terminal view is mounted. */
 function startStream() {
   stopStream();
+  if (mktPaused()) {
+    // Stands in for the stream until renderOpens() starts a real one, so a
+    // new symbol or filter still comes through here, and loads once.
+    state.stream = { parked: true, close() {} };
+    $("btn-live").innerHTML = `${uiIcon("pause")}<span>Pause</span>`;
+    $("btn-live").classList.replace("btn-primary", "btn-secondary");
+    $("badge-live").textContent = "Starts at market open";
+    load();
+    return;
+  }
   const es = new EventSource(`/api/stream?${params()}&interval=2`);
   es.onmessage = (ev) => {
     const body = JSON.parse(ev.data);
@@ -2142,6 +2169,7 @@ function fillZonePicker() {
 tzOnChange(() => {
   fillZonePicker();
   renderClock();
+  if (PLAY_HOSTS[state.view]) renderPlaybook(state.view);
   if (state.view === "chart") renderTechnicals();
   else if (state.view === "vix") renderVix();
   else if (state.view === "gamma") renderGamma();
@@ -2180,9 +2208,10 @@ new ResizeObserver(([entry]) => {
 
 uiInit();
 initTechnicals();
+initPlaybook();
 initVix();
 initGamma();
 drawInit("terminal", $("price-chart"));
 drawToolbar($("draw-bar-terminal"), $("price-chart"), $("draw-frame-terminal"));
 setView(urlParams.get("view") || storeGet("gexdash-view") || "terminal", { reload: false });
-loadMeta().then(() => Promise.all([load(), loadBars(), loadBreadth()])).catch((e) => notice(e.message, true));
+loadMeta().then(() => Promise.all([load(), loadBars(), loadBreadth(), state.view === "terminal" && loadPlaybook("terminal")])).catch((e) => notice(e.message, true));

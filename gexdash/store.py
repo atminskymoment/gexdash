@@ -1,14 +1,13 @@
 """Thin on-disk chain cache.
 
-Deliberately not a scheduler. Open interest is an OCC once-daily figure, so
-the chain pull *is* the snapshot -- there is nothing to cron. This just avoids
-re-hitting the provider on every dashboard reload, and keeps yesterday's
-snapshot around so a provider outage degrades to stale-but-labelled rather
-than blank.
+Open interest is an OCC once-daily figure, so the chain pull *is* the
+snapshot. This avoids re-hitting the provider on every dashboard reload, and
+keeps yesterday's snapshot around so a provider outage degrades to
+stale-but-labelled rather than blank.
 
-Retaining history is what would later feed a day-over-day OI-change tile
-(tier B), which is why rows are keyed by snapshot date rather than
-overwritten in place.
+Rows are keyed by snapshot date rather than overwritten in place. Gamma History
+draws a point from each, and the Playbook compares charm with the previous
+day's; ``autosave.py`` sees that there is one.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +26,7 @@ from .chain import OptionChain, build_chain
 # resolve, not get: a typed symbol's chain is cached like any other, and must
 # rebuild from its key into the same generic spec it was fetched with.
 from .instruments import Instrument, resolve as get_instrument
+from .sessions import EXCHANGE_TZ
 
 def default_db_path() -> Path:
     """Resolved per call, so GEXDASH_HOME is honoured after import."""
@@ -64,6 +64,12 @@ CREATE TABLE IF NOT EXISTS gamma_daily (
     PRIMARY KEY (instrument, snapshot_day)
 );
 """
+
+
+def _after_close(at: datetime) -> bool:
+    """Whether ``at`` falls between 16:00 ET and midnight. Naive is UTC."""
+    at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+    return at.astimezone(EXCHANGE_TZ).hour >= 16
 
 
 class ChainStore:
@@ -104,8 +110,17 @@ class ChainStore:
         ``day`` defaults to the date part of ``chain.asof``, which providers
         set in UTC -- so it is the UTC date of the fetch, not the exchange
         session date.
+
+        One exception: after the 16:00 ET close a chain has lost the contracts
+        that expired that day, so it does not replace one fetched earlier that
+        day. It is filed under the next date instead, which still makes it the
+        newest, and the next day's fetch replaces it.
         """
-        day = day or chain.asof.date()
+        if day is None:
+            day = chain.asof.date()
+            before = dict((d, f) for d, f, _ in self.snapshot_index(chain.instrument.key)).get(day)
+            if before is not None and _after_close(chain.asof) and not _after_close(datetime.fromisoformat(before)):
+                day += timedelta(days=1)
         payload = json.dumps(
             {
                 "strike": chain.strike.tolist(),

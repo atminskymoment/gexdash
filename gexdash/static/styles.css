@@ -1409,9 +1409,42 @@ body[data-view="gamma"] .search, body[data-view="gamma"] #badge-synthetic { visi
 /* Narrow windows: the rail by default (ui.js), and the top bar and toolbar
    drop their secondary text rather than wrap. */
 @media (max-width: 900px) {
-  #clock-next, .dotsep { display: none; }
+  #clock-next, .dotsep, .opens-more { display: none; }
   /* Visually hidden, not removed: through the <label> it names the select. */
   .tb-field > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .topbar { gap: 10px; padding: 0 12px; }
   .toolbar, .strip { padding-left: 12px; padding-right: 12px; }
 }
+
+/* ---- Playbook card (playbook.js) ---------------------------------------- */
+.play { margin: 10px 0; padding: 0 14px; border-radius: 12px; background: var(--page); font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+.play > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 9px 0; cursor: pointer; list-style: none; }
+.play > summary::-webkit-details-marker { display: none; }
+.play > summary::after { content: "▸"; margin-left: auto; color: var(--text-muted); }
+.play[open] > summary::after { content: "▾"; }
+.play.empty > summary { cursor: default; }
+.play.empty > summary::after { content: none; }
+.play b { color: var(--text-primary); font-weight: 660; }
+.play-badge { padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-weight: 660; white-space: nowrap; }
+.play-badge.flat { color: var(--text-secondary); }
+.play .pos > .play-mark, .play-badge.pos, .play-side.pos { color: var(--pos); }
+.play .neg > .play-mark, .play-badge.neg, .play-side.neg { color: var(--neg); }
+.play-check.pos .play-mark { color: var(--pos); }
+.play-check.neg .play-mark { color: var(--neg); }
+.play-count, .play-brief { font-variant-numeric: tabular-nums; }
+.play-body { padding-bottom: 10px; }
+.play.empty .play-body { display: none; }
+.play-body p { margin: 0 0 4px; }
+.play-steps, .play-checks { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.play-steps { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.play-checks { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.play-step, .play-check { padding: 8px 10px; border-radius: 8px; background: var(--surface-1); border: 1px solid var(--border); }
+.play-step-name { color: var(--text-muted); }
+.play-num { display: inline-block; min-width: 16px; margin-right: 5px; font-weight: 700; color: var(--text-primary); }
+.play-step-val { font-size: 15px; font-weight: 680; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.play-step-state { color: var(--text-primary); }
+.play-check-head { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
+.play-val { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.play-aside { margin-top: 3px; color: var(--text-muted); font-style: italic; }
+.play-side { margin-top: 8px; font-weight: 660; }
+.play-off { margin-bottom: 6px; }

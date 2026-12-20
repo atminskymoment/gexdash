@@ -330,6 +330,56 @@ same at every bar size, and with **Ext hours** off. Charts longer than that
 history (about six weeks) say where the p-bars start. The **P-Bars** layer
 button switches the pane off.
 
+### Playbook
+
+One analyst's way of reading the greeks, done by rule. The card is on the
+Terminal, under the price chart, and above the chart on the Chart view (one line
+there; click it to open). It follows the view's symbol. ES and SPX are read from
+SPX options, or SPY's when SPX has no current chain; NQ and NDX from NDX or QQQ.
+
+- **Greek checks**, on the options that expire next (the same day, for an index)
+  and re-read all day. ▲ bullish, ▼ bearish, – neither.
+  - *Gamma*: positive, with price above the gamma flip. The flip is the
+    analyst's "full bullish trigger".
+  - *Delta*: calls outweigh puts.
+  - *Vanna*: positive while VIX is falling.
+  - *Charm*: less than half as negative as at 15:20 ET the previous trading day.
+- **Verdict.** Gamma, delta and vanna give the side. All three bullish with charm
+  as well is **fully bullish**; all three with charm still negative is **bullish,
+  trap risk**, the analyst's trap rally. When they disagree it is *mixed*, and the
+  card shows levels both ways.
+- **First target.** The strike with the most call gamma above price (put gamma,
+  on the way down) among options up to 30 days out, no more than two normal daily
+  moves away.
+- **Volume.** How busy the session was when the target was reached, for the time
+  of day, and how much of it was in candles going that way.
+- **Extension zone.** 61.8% to 78.6% of the way back from the low since the year's
+  high to that high, on a log scale. A top there is a *lower high*: the analyst's
+  bull trap. On the way down it is mirrored.
+
+The levels are set at 09:20 ET and stay fixed for the day; the greeks keep
+updating. Cash indexes have no pre-market, so their day starts at the open, and
+until then SPX and NDX show the previous one; use ES or NQ before the open.
+
+What to keep in mind:
+
+- The chances come from distance, time and volatility. The greeks do not change
+  them, because there is no stored history of the greeks to test that on.
+- Strong volume at the target was tested, and made little difference.
+- **Charm** follows the analyst: less negative charm is bullish. The hedging
+  arithmetic says the reverse, and the card says so beside the number.
+- Charm needs the previous trading day's chain. While it runs, gexdash saves SPX,
+  SPY, NDX and QQQ soon after the open and again at 15:20 ET, about 3 MB a day in
+  `~/.gexdash/chains.db`, and the card says when. It cannot save while it is closed
+  or the computer is asleep. Without a saved chain charm is left unjudged and the
+  verdict stops at *bullish*. `GEXDASH_SAVE_CHAINS` in `.env` changes the list, and
+  `off` stops it.
+- Compare the *change* in charm with other dashboards, not its size: they scale it
+  differently.
+- Futures zones use each contract's own prices. Charts adjusted for contract rolls,
+  thinkorswim's among them, put the same zone higher or lower; the card's notes give
+  that version too.
+
 ### Your own studies (thinkScript)
 
 **Studies** on the Chart toolbar opens the list of your own indicators.
@@ -364,7 +414,12 @@ Intraday follows TradingView's default sessions: ETFs in regular hours
 ES and NQ over the full electronic
 session. A faint line marks each session break. Hourly and 4-hour bars start
 at the session open (9:30, 10:30 … ET for ETFs; 18:00, 22:00 … ET for
-futures). Intraday charts refresh every 30 seconds.
+futures). Intraday charts refresh every 30 seconds while the market is open.
+
+Nothing refreshes by itself from Friday 20:00 ET, when after-hours trading ends, to
+Sunday 18:00 ET, when futures reopen. The header then counts down to the open.
+Reloading the page or picking a symbol still loads, and **Stream**, if it is on,
+starts by itself at the open. Holidays are not taken into account.
 
 ![QQQ, five days of 15-minute bars](images/chart-intraday.png)
 

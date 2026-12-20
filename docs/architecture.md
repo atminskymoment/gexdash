@@ -33,10 +33,14 @@ whole surface live without a live OI feed, which does not exist at any price.
 | `greeks.py` | Vectorized Black-Scholes. Black-76 via the exact `q = r` identity, so there is one code path. No scipy — `math.erf` vectorized is 0.14 ms for 2000 contracts. |
 | `breadth.py` | Exchange market internals from the `$ADVN`/`$DECN` symbol family, plus the counts-vs-net cross-check. |
 | `vix.py` | The VIX view. Reads CBOE's public VX settlement file, the per-contract history files and the index history files (`CboeFeed`, a per-URL cache with an injectable fetch, so tests serve canned CSV). Builds the term structure, index lines (live from a `QuoteProvider` when one is connected, else CBOE's close), HV10/20/30 from SPX, and the index chart's RSI 14 and 200-week average over full history. |
+| `gamma.py` | The Gamma History view. Net dealer gamma for each stored chain snapshot (computed once, kept in `gamma_daily`, dated to its session), and the imported CSV. The two are separate series. Never downloads the CSV itself. |
 | `bars.py` | Intraday OHLCV + VWAP. Optional: a provider that cannot serve bars raises `PriceHistoryUnavailable` and the UI states the reason. |
 | `history.py` | Chart range/interval vocabulary and the mapping onto the provider's period types, plus aggregation and the two limits that decide which intervals a range can offer. Owns every compromise between what was asked for and what can be served, and records each one in `plan.notes`. |
 | `indicators.py` | RSI + MA(20), MACD, ADX/DI, SMMA, Bollinger, ATR. Server-side so they can be tested — Wilder smoothing where Wilder specified it, conventional EMAs for MACD, population stdev for Bollinger. |
 | `technicals.py` | The Chart view. Fetches the history the bar size needs (all of it for daily/weekly, the longest range plus ~1,000 bars intraday), computes every overlay over it, then trims to the requested range, so long averages are converged at the left edge. Owns intraday sessions: regular/extended/futures hours, session-anchored hourly and 4-hour bars, session-counted ranges. Also holds the gexdash signal rules (VAMS, ranges, BUY/ADD/TRIM/SELL), written out in `RULES` and shipped with each payload, and the Supertrend port. |
+| `thinkscript.py` | User studies: the subset of thinkorswim's thinkScript that gexdash runs. A tokenizer and recursive-descent parser build an AST (nothing reaches Python's `eval`); every name a script can use is in its tables. Definitions are ordered by dependency; plain ones are computed as numpy arrays, and a group that refers back to itself (`v = … v[1]`, `CompoundValue`) bar by bar. Anything outside the subset fails with its line and column. |
+| `pbars.py` | The Chart view's P-Bars: finds stray-wick candles on 5-minute extended-hours bars, follows each until normal trading reaches its tip or 10 trading days pass, and places them on any chart's bars. Also the chance of a touch in the next 4 trading hours, on both sides, from the symbol's own time-of-day profile. Other stray wicks never count as price reaching a target. |
+| `studies.py` | Saved user studies in `$GEXDASH_HOME/studies.json` (resolved per call, created on the first save), each parsed before it is stored, and `evaluate_for_chart`, which runs them over the Chart view's bars, warm-up included, and trims them as `technicals.compute` trims its own series. |
 | `astro.py` | Sun and Moon positions from Meeus (chapters 25 and 47, the full periodic-term tables), vectorized over numpy arrays, and the event search: phases and equinoxes by root-finding the elongation and the Sun's longitude, perigee and apogee by refining the distance's turns. No data files and no dependency, so it runs into the future as easily as the past. |
 | `cycles.py` | The lunar-solar cycle: a ridge fit of daily returns on cos/sin of five ephemeris angles, the cycle component accumulated over trading days, its two derivatives read in continuous time, the projected path and its zigzag turns, the holdout test against a no-skill baseline, and each event's chart slot. Always fitted on daily bars, then evaluated at the chart's bar times, so one fit serves every bar size. Rules in `RULES`, like the technicals'. |
 | `interpretation.py` | The written reading of the exposure surface. Server-side for the same reason: prose assembled in the browser is prose nobody checks, and an inverted comparison still reads fluently. |
@@ -84,12 +88,16 @@ OI surface is usable; a 502 is not.
 
 ## Frontend
 
-No framework, no build step, no CDN — one HTML file, one CSS file, six JS
+No framework, no build step, no CDN — one HTML file, one CSS file, ten JS
 files, and hand-rolled SVG charts. `tz.js` (the display zone), `ui.js` (the
-app shell), `astro.js` (the Moon/Sun layer), `draw.js` (the drawing tools) and
-`technicals.js` (the Chart view) load before `app.js` and only define
-functions; `app.js` owns startup. Every top-level name in them is prefixed
-`tz`, `ui`/`UI_`, `astro`/`ASTRO_`, `draw`/`DRAW_` or `tech`/`TECH_`, because
+app shell), `astro.js` (the Moon/Sun layer), `draw.js` (the drawing tools),
+`technicals.js` (the Chart view), `studies.js` (user studies on it),
+`pbars.js` (its P-Bars pane),
+`vix.js` (the VIX view) and `gammahist.js` (the Gamma History view, which uses
+`vix.js`'s axis and tooltip helpers) load before `app.js` and only define functions;
+`app.js` owns startup. Every top-level name in them is prefixed `tz`,
+`ui`/`UI_`, `astro`/`ASTRO_`, `draw`/`DRAW_`, `tech`/`TECH_`, `stud`/`STUD_`,
+`pbar`/`PBAR_`, `vix`/`VIX_` or `gh`/`GH_`, because
 classic scripts share one global scope and a duplicate `const` stops the
 second file loading.
 
@@ -168,7 +176,7 @@ bar, while the x-domain, pan, zoom and crosshair run on to the last future
 slot. Hovering a future date shows its date, projected price and the Moon,
 with OHLC left blank.
 
-### Four views
+### Five views
 
 The Chart and VIX views are independent of the exposure payload, and
 `load()` greys only the Terminal and Columns views while a chain loads. The
@@ -176,7 +184,8 @@ Chart view has its own symbol tabs, its own crosshair state and its own
 `[data-txhair]` markers, because the terminal chart's `hideCrosshair()` clears
 every `[data-xhair]` on the page. The VIX view (`vix.js`) has no ticker at all,
 so the top-bar search is hidden and disabled there; its crosshair is its own
-`[data-vxhair]` group. `render()` branches on the exposure views explicitly: a
+`[data-vxhair]` group. The Gamma History view (`gammahist.js`) has no ticker
+either: it always draws SPX and QQQ, and its data is daily, so it has no timer. `render()` branches on the exposure views explicitly: a
 bare `else` would draw the hidden Columns view on every stream tick.
 
 ### Terminal and Columns: two views over one dataset
@@ -252,6 +261,9 @@ python -m pytest tests/ -q
 | `test_draw.py` | Under Node: future dates on the server's rule; slot <-> time round trips inside, past and before the bars; Fibonacci retracement and extension prices and time zones; Andrews, Schiff and Modified Schiff origins; Gann slopes; regression ±2σ; anchored VWAP; the fixed-range profile conserves volume and its value area holds 70%; position reward, risk and ratio; hit-testing and stroke thinning; every tool renders clickable geometry at every stage of placing it; storage survives corrupt JSON, blocked storage and malformed drawings |
 | `test_ui.py` | Both dark themes set the same tokens, and no component rule is keyed on the theme toggle, so OS dark mode, which only swaps tokens, cannot miss one; under Node, the search puts the best match first ("nd" gives NDX before the literal look-up, and "Index" does not match "nd"), lists recent symbols once, newest first, and survives garbage in storage |
 | `test_server.py` (shell) | The sidebar holds the three views and Connect; one combobox search sits in the top bar and the Chart view has no box of its own; `ui.js` loads after `tz.js` and before `draw.js` and `app.js`; `/connect` is served no-cache |
+| `test_thinkscript.py` | Each thinkScript function against numpy worked in the test (EMA seeded at the first value, Average/Sum/StDev NaN until full, Highest/Lowest over a partial window and past NaNs, Wilder, WMA, TrueRange), a recursive trailing stop against a plain loop, two definitions feeding each other a bar apart, HighestAll over the chart's window only, enum/boolean/price/AverageType inputs and overrides, GetAggregationPeriod branching, plot styles; every refused construct fails with its line and column; size and depth limits |
+| `test_pbars.py` | What is and is not a p-bar; closed on the right trading day across a weekend, never by another stray print or the last bar's wick; expiry after 10 trading days; placement on 1m, 5m, hourly, daily and regular-hours bars; the 4-hour chance against a simulated walk with a loud part of the day, with no lookahead and none for bouncing prices; the endpoint, also when 5-minute history fails; under Node, direction, colour, height, labels and title |
+| `test_studies.py` | The store is created only on the first save; inputs checked by type; a broken script is never saved; CRUD; a study that writes out MACD reproduces the chart's own MACD on 5m, daily and weekly bars; GetAggregationPeriod follows the bar size; a broken or missing study leaves the chart drawn; under Node, the pane's scale, colours, markup and title |
 | `test_technicals.py` | SMMA is Wilder, Bollinger is population stdev, ATR uses the previous close; VAMS latching and decay; bases, breakouts and cooldown; one-position BUY/ADD/TRIM/SELL; profile conserves volume; warm-up leaves no gaps in the window; Supertrend against a hand-worked Pine evaluation, including its previous-band comparisons; hourly/4-hour anchoring (across a DST change), session-counted ranges, regular-hours default for ETFs, full session for futures; the endpoint for all five symbols, one fetch shared across ranges and across 30m/1h/4h |
 
 ### Regression tests worth knowing about

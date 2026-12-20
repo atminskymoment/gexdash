@@ -113,3 +113,44 @@ def test_both_price_charts_have_price_scale_controls():
             assert f'id="{i}"' in html
     css = (STATIC / "styles.css").read_text()
     assert ".y-gutter" in css and "ns-resize" in css
+
+
+def test_jump_to_latest_keeps_the_zoom_and_shows_the_newest_candle():
+    run_js("""
+const eq = (got, want, what) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+};
+eq(techLatestWindow(40, 90, 500, 500), [450, 500], "same width, ends on the last bar");
+eq(techLatestWindow(40, 90, 500, 530), [450, 500], "stops at the last candle, not the future dates");
+eq(techLatestWindow(0, 500, 500, 500), null, "everything already fits");
+eq(techLatestWindow(0, 60, 50, 80), [0, 60], "wider than the candles");
+// A price scale the reader set keeps its height and moves only if it has to.
+eq(techLatestScale(null, 100), null, "auto stays auto");
+eq(techLatestScale([90, 110], 100), [90, 110], "in view");
+eq(techLatestScale([90, 110], 150), [140, 160], "out of view");
+// When the button shows.
+eq([techLatestOff(499, 500, null, 1), techLatestOff(500, 500, null, 1), techLatestOff(520, 500, null, 1),
+    techLatestOff(500, 500, [90, 110], 150), techLatestOff(500, 500, [90, 110], 100)], [true, false, false, true, false], "shown");
+// A refresh follows the newest candle only if it was in view.
+eq(techFollow([450, 500], 500, 500, 502), [452, 502], "follows");
+eq(techFollow([100, 150], 150, 500, 502), [100, 150], "reading older bars: stays");
+eq(techFollow(null, 500, 500, 502), null, "fit all stays fit all");
+eq(techFollow([10, 60], 60, 60, 40), [0, 50], "a shorter series never goes negative");
+""")
+
+
+def test_both_price_charts_have_a_jump_to_latest_button():
+    html = (STATIC / "index.html").read_text()
+    for i in ("zoom-latest", "tech-latest"):
+        at = html.index(f'id="{i}"')
+        tag = html[at:html.index(">", at)]
+        assert "hidden" in tag and 'aria-label="Jump to the latest candle"' in tag
+
+
+def test_extended_hours_is_a_switch_that_says_on_or_off():
+    html = (STATIC / "index.html").read_text()
+    at = html.index('id="tech-session"')
+    button = html[at:html.index("</button>", at)]
+    assert 'role="switch"' in button and "aria-checked=" in button and "sw-state" in button
+    js = (STATIC / "technicals.js").read_text()
+    assert 'on ? "On" : "Off"' in js

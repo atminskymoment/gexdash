@@ -287,7 +287,7 @@ def test_history_unknown_symbol_404(client):
 
 
 def test_meta_lists_every_view(client):
-    assert set(client.get("/api/meta").json()["views"]) == {"columns", "terminal", "chart", "vix"}
+    assert set(client.get("/api/meta").json()["views"]) == {"columns", "terminal", "chart", "vix", "gamma"}
 
 
 def test_index_serves_both_views(client):
@@ -394,9 +394,10 @@ def test_the_shell_has_a_sidebar_for_views_and_one_search():
         html = c.get("/").text
         assert c.get("/static/ui.js").status_code == 200
     nav = html[html.index('<aside class="sidenav"'):html.index("</aside>")]
-    for v in ("terminal", "columns", "chart", "vix"):
+    for v in ("terminal", "columns", "chart", "vix", "gamma"):
         assert f'id="view-{v}-btn"' in nav and f'data-view="{v}"' in nav
     assert "VIX Term Structure" in nav and 'id="view-vix"' in html
+    assert "Gamma History" in nav and 'id="view-gamma"' in html
     assert 'href="/connect"' in nav
     # One ticker search, a combobox, in the top bar; the Chart view has no box of its own.
     top = html[html.index('<header class="topbar">'):html.index("</header>")]

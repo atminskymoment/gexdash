@@ -125,13 +125,15 @@ const tech = {
     // The lunar-solar layer (astro.js) costs a larger payload, so it is
     // fetched only while on, and starts off.
     astro: false,
+    // The P-Bars pane (pbars.js), also fetched only while on.
+    pbars: true,
   },
 };
 
 const TECH_LAYERS = [
   ["smma", "SMMA"], ["ema", "EMA 9"], ["bb2", "BB 20/2"], ["bb3", "BB 20/3"],
   ["ranges", "Ranges"], ["levels", "Levels"], ["profile", "Profile"], ["signals", "Signals"],
-  ["supertrend", "Supertrend"], ["astro", "Moon/Sun"],
+  ["supertrend", "Supertrend"], ["pbars", "P-Bars"], ["astro", "Moon/Sun"],
 ];
 
 /* Colours are role tokens defined in styles.css for light and dark. The five
@@ -161,6 +163,8 @@ const TECH_SIGNALS = {
 const TECH_PANES = [
   { key: "price", h: 470 },
   { key: "volume", h: 84 },
+  // Only while the P-Bars layer is on and the server sent the block.
+  { key: "pbars", h: 180 },
   { key: "rsi", h: 104 },
   { key: "macd", h: 112 },
   // Only while the Moon/Sun layer is on and the server could compute it.
@@ -313,6 +317,7 @@ function initTechnicals() {
   tech.session = read("chart_session", "rth", (v) => v === "rth" || v === "eth");
   tech.adjust = read("chart_adjust", "on", (v) => v === "on" || v === "off") === "on";
   tech.layers.astro = read("chart_astro", "off", (v) => v === "on" || v === "off") === "on";
+  tech.layers.pbars = read("chart_pbars", "on", (v) => v === "on" || v === "off") === "on";
   tech.profileGap = techProfileGap(read("chart_profile_gap", "", (v) => /^[+-]?\d+$/.test(v.trim())));
 
   $("tech-symbols").innerHTML = TECH_SYMBOLS
@@ -366,6 +371,10 @@ function initTechnicals() {
         // The block comes only with astro=true; fetch it the first time.
         if (tech.layers.astro && tech.data?.available && !tech.data.astro) return loadTechnicals();
       }
+      if (key === "pbars") {
+        techRemember("chart_pbars", tech.layers.pbars ? "on" : "off");
+        if (tech.layers.pbars && tech.data?.available && !tech.data.pbars) return loadTechnicals();
+      }
       renderTechnicals();
     }));
   // Profile gap: redrawn as the value steps; a half-typed "-" waits, and
@@ -388,6 +397,7 @@ function initTechnicals() {
   $("tech-zoom-in").addEventListener("click", () => techZoomBy(1 / 1.5));
   $("tech-zoom-out").addEventListener("click", () => techZoomBy(1.5));
   $("tech-zoom-reset").addEventListener("click", () => { tech.zoom = null; tech.yRange = null; renderTechnicals(); });
+  $("tech-latest").addEventListener("click", techGoLatest);
   $("tech-yshrink").addEventListener("click", () => techScaleY(1.25));
   $("tech-yexpand").addEventListener("click", () => techScaleY(0.8));
   $("tech-yauto").addEventListener("click", () => { tech.yRange = null; renderTechnicals(); });
@@ -395,6 +405,8 @@ function initTechnicals() {
   // Drawing tools: listeners on the stable host, so they outlive each render's SVG.
   drawInit("tech", $("tech-chart"));
   drawToolbar($("draw-bar-tech"), $("tech-chart"), $("draw-frame-tech"));
+  // User studies (studies.js): the dialog, and the list of saved scripts.
+  studInit();
 }
 
 /** Switch the Chart view to a typed symbol, from the top bar's search. A
@@ -460,11 +472,17 @@ function techSyncControls() {
   const btn = $("tech-session");
   btn.hidden = !intraday;
   btn.disabled = full;
-  btn.setAttribute("aria-pressed", String(full || tech.session === "eth"));
-  btn.textContent = full ? "Full session" : "Ext hours";
+  techSetSwitch(btn, full || tech.session === "eth", full ? "Full session" : "Ext hours");
   const adj = $("tech-adjust");
   adj.hidden = !techRollsAdjustable(tech.symbol);
-  adj.setAttribute("aria-pressed", String(tech.adjust));
+  techSetSwitch(adj, tech.adjust, "Adjust rolls");
+}
+
+/** One toolbar switch: its track, its label and the word On or Off. */
+function techSetSwitch(btn, on, label) {
+  btn.setAttribute("aria-checked", String(!!on));
+  btn.querySelector(".sw-label").textContent = label;
+  btn.querySelector(".sw-state").textContent = on ? "On" : "Off";
 }
 
 /** What the server offers (bar sizes, their ranges, sessions): from the
@@ -493,12 +511,16 @@ function techIntervalCaps(key) {
  */
 async function loadTechnicals() {
   const seq = ++tech.seq;
+  if (!stud.loaded) await stud.ready;
   const q = new URLSearchParams({ symbol: tech.symbol, range: tech.range, interval: tech.interval });
   // Futures have no session choice; sending the ETF preference would only
   // earn a note saying it was not applied.
   if (techIsIntraday(tech.interval) && !techIsFuture(tech.symbol)) q.set("session", tech.session);
   if (techRollsAdjustable(tech.symbol) && !tech.adjust) q.set("adjust", "false");
   if (tech.layers.astro) q.set("astro", "true");
+  if (tech.layers.pbars) q.set("pbars", "true");
+  const studies = studEnabledIds();
+  if (studies.length) q.set("studies", studies.join(","));
   $("tech-chart").classList.add("stale");
   let body;
   try {
@@ -540,6 +562,7 @@ async function loadTechnicals() {
     prev.adjusted === body.adjusted;
   tech.data = { ...body, symbol: body.symbol || tech.symbol };
   if (!same) { tech.zoom = null; tech.yRange = null; }
+  else if (!tech.drag && tech.geom) tech.zoom = techFollow(tech.zoom, tech.geom.hi, prev.close.length, body.close.length);
   if (state.view === "chart") renderTechnicals();
 }
 
@@ -577,6 +600,55 @@ function techWindow(n, bars = n) {
   return [lo, hi];
 }
 
+/** The window that ends on the newest of `bars` candles and is as wide as
+ *  [lo, hi); null (fit all) when that is every one of the `total` slots. */
+function techLatestWindow(lo, hi, bars, total) {
+  const span = hi - lo;
+  if (span >= total) return null;
+  const nlo = Math.max(0, bars - span);
+  return [nlo, nlo + span];
+}
+
+/** A set price scale moved, at the same height, to centre on `close` when
+ *  that price is outside it; otherwise as it was. null (auto) stays null. */
+function techLatestScale(yRange, close) {
+  if (!yRange || (close >= yRange[0] && close <= yRange[1])) return yRange;
+  const half = (yRange[1] - yRange[0]) / 2;
+  return [close - half, close + half];
+}
+
+/** Is the newest candle out of view: right of the window, or above or below
+ *  a price scale the reader set? */
+function techLatestOff(hi, bars, yRange, close) {
+  return hi < bars || (!!yRange && (close < yRange[0] || close > yRange[1]));
+}
+
+/** The zoom after a refresh of the same series. A window that showed the
+ *  newest candle moves along with the bars added; any other stays put. */
+function techFollow(zoom, hi, before, after) {
+  if (!zoom || hi < before || after === before) return zoom;
+  const shift = Math.max(after - before, -zoom[0]);
+  return [zoom[0] + shift, zoom[1] + shift];
+}
+
+/** Show or hide a chart's » button and keep it in the plot's lower right
+ *  corner: `right` px from the host's right edge, `bottom` px from its top. */
+function techPlaceLatest(btn, host, off, right, bottom) {
+  btn.hidden = !off;
+  if (!off) return;
+  btn.style.right = `${right + 10}px`;
+  btn.style.top = `${host.offsetTop + bottom - 44}px`;
+}
+
+/** The » button: the newest candles, at the current zoom. */
+function techGoLatest() {
+  const g = tech.geom, d = tech.data;
+  if (!g || !d?.available) return;
+  tech.zoom = techLatestWindow(g.lo, g.hi, g.bars, g.total);
+  tech.yRange = techLatestScale(tech.yRange, d.close[g.bars - 1]);
+  renderTechnicals();
+}
+
 /** The stamp of slot i: a bar's time, or past the last bar the lunar-solar
  *  layer's future date. */
 function techSlotTime(d, i) {
@@ -609,6 +681,7 @@ function renderTechnicals() {
   if (!host) return;
   techSyncControls();
   const d = tech.data;
+  if (!d?.available) $("tech-latest").hidden = true;
 
   if (!d) {
     host.innerHTML = `<div class="nodata">Loading ${esc(tech.symbol)}…</div>`;
@@ -653,7 +726,13 @@ function renderTechnicals() {
   const legendBottom = legendEl.offsetHeight ? legendEl.offsetTop + legendEl.offsetHeight : 0;
   const inset = Math.max(0, Math.ceil(legendBottom + 6 - top));
   const panes = {};
-  TECH_PANES.filter((p) => p.key !== "astro" || astro).forEach((p) => {
+  // A pane per lower user study (studies.js), after MACD.
+  const studyPanes = studLowerPanes(d);
+  const pbars = pbarBlock(d);
+  const paneList = TECH_PANES.filter((p) => (p.key !== "astro" || astro) && (p.key !== "pbars" || pbars));
+  paneList.splice(paneList.findIndex((p) => p.key === "macd") + 1, 0,
+    ...studyPanes.map((s) => ({ key: `study:${s.id}`, h: STUD_PANE_H })));
+  paneList.forEach((p) => {
     const h = p.key === "price" ? p.h + inset : p.h;
     panes[p.key] = { ...p, h, top };
     top += h + TECH_GAP;
@@ -697,6 +776,9 @@ function renderTechnicals() {
   // The projected path is a price, so it shares the axis like the averages.
   const pathExt = astro ? astroPathExtent(astro, lo, hi, total) : null;
   if (pathExt) { yLo = Math.min(yLo, pathExt[0]); yHi = Math.max(yHi, pathExt[1]); }
+  // Upper user studies plot prices too, and are scaled in as thinkorswim does.
+  const studExt = studUpperExtent(d, lo, hb);
+  if (studExt) { yLo = Math.min(yLo, studExt[0]); yHi = Math.max(yHi, studExt[1]); }
 
   const levels = [];
   if (tech.layers.levels) {
@@ -788,6 +870,8 @@ function renderTechnicals() {
     parts.push(techLines(d.series[o.key], lo, hi, x, py,
       `class="ma-line" stroke="${o.colour}"${o.dash ? ` stroke-dasharray="${o.dash}"` : ""}`));
   });
+  const studUp = studUpperMarkup(d, { lo, hi: hb, x, y: py, bw, last: hb - 1 });
+  parts.push(...studUp.parts);
 
   // Supertrend, as the script draws it: the active band (2px), a light fill
   // between it and ohlc4, both broken where the trend flips.
@@ -917,6 +1001,7 @@ function renderTechnicals() {
     const v = d.series[o.key]?.[last];
     if (techOk(v)) tags.push({ price: v, colour: o.colour });
   });
+  tags.push(...studUp.tags);
   levels.filter((l) => !l.off).forEach((l) => tags.push({ price: l.price, colour: l.colour, name: l.label }));
   if (stOn) {
     const up = d.series.st_up[last], dn = d.series.st_dn[last];
@@ -973,6 +1058,17 @@ function renderTechnicals() {
     parts.push(`<text class="axis-label" x="${right + 6}" y="${vTop + vH}">0</text>`);
   }
 
+  /* ---------------- P-Bars pane ---------------- */
+  let pbarGeom = null;
+  if (pbars) {
+    const bp = panes.pbars;
+    const out = pbarPaneMarkup(pbars, { lo, hi: hb, x, left: padL, right, padR,
+                                        top: bp.top + TECH_TITLE_H, bottom: bp.top + bp.h });
+    parts.push(...out.parts);
+    tagsOut.push(...out.tags);
+    pbarGeom = out.geom;
+  }
+
   /* ---------------- RSI pane ---------------- */
   const rp = panes.rsi;
   const rTop = rp.top + TECH_TITLE_H, rH = rp.h - TECH_TITLE_H;
@@ -1027,6 +1123,18 @@ function renderTechnicals() {
   techPlaceTags(macdTags, mTop, mTop + mH, my);
   tagsOut.push(...techTagMarkup(macdTags, right, padR));
 
+  /* ---------------- user study panes ---------------- */
+  const studyGeom = {};
+  studyPanes.forEach((s) => {
+    const key = `study:${s.id}`;
+    const sp = panes[key];
+    const out = studPaneMarkup(s, { lo, hi: hb, last, x, bw, left: padL, right, padR,
+                                    top: sp.top + TECH_TITLE_H, bottom: sp.top + sp.h });
+    parts.push(...out.parts);
+    tagsOut.push(...out.tags);
+    studyGeom[key] = out.geom;
+  });
+
   /* ---------------- VAMS ribbons ---------------- */
   [["vams", d.vams.state], ["vamscheck", d.vams.check]].forEach(([key, values]) => {
     const p = panes[key];
@@ -1061,8 +1169,8 @@ function renderTechnicals() {
   }
 
   /* ---------------- pane titles (updated on hover) ---------------- */
-  ["volume", ...(astro ? ["astro"] : []), "rsi", "macd", "vams", "vamscheck"].forEach((k) =>
-    parts.push(`<text class="pane-title" data-ptitle="${k}" x="${padL + 2}" y="${panes[k].top + 10}"></text>`));
+  ["volume", ...(pbars ? ["pbars"] : []), ...(astro ? ["astro"] : []), "rsi", "macd", ...Object.keys(studyGeom), "vams", "vamscheck"].forEach((k) =>
+    parts.push(`<text class="pane-title" data-ptitle="${esc(k)}" x="${padL + 2}" y="${panes[k].top + 10}"></text>`));
 
   /* ---------------- date axis ---------------- */
   parts.push(...techDateAxis(d, lo, hi, x, axisTop, innerW, n, pTop));
@@ -1104,10 +1212,15 @@ function renderTechnicals() {
       volume: { top: vTop, bottom: vTop + vH, lo: 0, hi: vmax || 1, fmt: techVol },
       rsi: { top: rTop, bottom: rTop + rH, lo: 0, hi: 100, fmt: (v) => v.toFixed(2) },
       macd: { top: mTop, bottom: mTop + mH, lo: -mAbs, hi: mAbs, fmt: (v) => techSigned(v) },
+      ...(pbarGeom ? { pbars: pbarGeom } : {}),
       ...(astroGeom ? { astro: astroGeom } : {}),
+      ...studyGeom,
     },
   };
   techAttach(svg);
+  // Left of the volume profile, and of the labels of levels pinned to the edge.
+  techPlaceLatest($("tech-latest"), host, techLatestOff(hi, total, tech.yRange, d.close[total - 1]),
+    padR + Math.max(profileW, 100), pBot);
   // Drawings, in time and price, on the slots this render laid out.
   drawAttach("tech", {
     host, svg, symbol: d.symbol, plot: { l: padL, r: right, t: pTop, b: pBot },
@@ -1262,8 +1375,14 @@ function techNotes(d) {
   const bits = [];
   if (d.synthetic) bits.push("SYNTHETIC — NOT MARKET DATA.");
   bits.push(...(d.notes || []));
+  bits.push(...pbarNotes(d));
+  bits.push(...studNotes(d));
   bits.push("Volume profile and PoC cover the selected range.");
-  if (tech.zoom) bits.push("Zoomed: drag to pan, ⤢ to fit.");
+  if (tech.zoom) {
+    bits.push(tech.geom && tech.geom.hi < tech.geom.bars
+      ? "Zoomed: drag to pan, » for the latest candle, ⤢ to fit."
+      : "Zoomed: drag to pan, ⤢ to fit.");
+  }
   $("tech-note").textContent = bits.join("  ");
 }
 
@@ -1320,6 +1439,7 @@ function techLegendRows(d, i) {
     if (techOk(up)) ov.push(item("var(--st-up)", name, `▲ ${techPx(up)}`));
     else if (techOk(dn)) ov.push(item("var(--st-dn)", name, `▼ ${techPx(dn)}`));
   }
+  ov.push(...studLegendItems(d, i, item));
   if (tech.layers.ranges && d.current_range) {
     ov.push(item(null, "Range high", techPx(d.current_range.high)));
     ov.push(item(null, "Range low", techPx(d.current_range.low)));
@@ -1358,10 +1478,12 @@ function techPaneTitles(d, i, latest) {
     vams: `VAMS ${val(vamsName(d.vams.state[i]))}` +
       (latest ? `  <tspan class="muted-t">· position ${esc(d.position)}</tspan>` : ""),
     vamscheck: `VAMS check ${val(vamsName(d.vams.check[i], true))}`,
+    pbars: pbarTitle(d, i, latest),
     astro: techAstro(d) ? astroTitleSpans(d.astro, i, d.close.length) : "",
   };
   document.querySelectorAll("#tech-chart [data-ptitle]").forEach((t) => {
-    t.innerHTML = titles[t.dataset.ptitle] || "";
+    const k = t.dataset.ptitle;
+    t.innerHTML = k.startsWith("study:") ? studTitle(d, k.slice(6), i) : titles[k] || "";
   });
 }
 

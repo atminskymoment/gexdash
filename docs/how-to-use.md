@@ -26,6 +26,7 @@ data, so their prices are invented.
 6. [Chart view](#6-chart-view)
 7. [Drawing on the charts](#7-drawing-on-the-charts)
    · [VIX Term Structure](#vix-term-structure)
+   · [Gamma History](#gamma-history)
 8. [Time zone](#8-time-zone)
 9. [Light and dark](#9-light-and-dark)
 10. [Links you can share](#10-links-you-can-share)
@@ -105,7 +106,7 @@ exposure is computed.
 
 | Item | What it does |
 |---|---|
-| **Terminal · Columns · Chart · VIX Term Structure** | Switches the view. Your choice is remembered. |
+| **Terminal · Columns · Chart · VIX Term Structure · Gamma History** | Switches the view. Your choice is remembered. |
 | **Connect Schwab** | The [connection page](#2-connect-schwab-for-live-data). |
 | **API docs · How to use** | The interactive API reference, and this guide. |
 | **Collapse** | Shrinks the sidebar to an icon rail, with each item's name as a tooltip. Remembered; narrow windows start on the rail. |
@@ -178,7 +179,9 @@ the dealer levels in the middle, exposure by strike beside them.
     below.
 
 Hover the price chart for the crosshair and readout. Scroll over it to zoom,
-drag to pan, and use **−**, **+** and **⤢** (fit) above it. The price axis
+drag to pan, and use **−**, **+** and **⤢** (fit) above it. When the newest
+candle is out of view, **»** in the chart's lower right corner goes back to it
+at the same zoom. The price axis
 scales too: [see the Chart view](#price-scale).
 
 ![Crosshair and readout over the price chart](images/terminal-price-panel.png)
@@ -229,10 +232,12 @@ option chain.
    1D, 5D and 10D count trading sessions, so 1D before Monday's open is
    Friday's session.
 3. **Layers.** SMMA 20/50/100/200, EMA 9, Bollinger 20/2 and 20/3, ranges,
-   levels, volume profile, signals, Supertrend and Moon/Sun each toggle on and
+   levels, volume profile, signals, Supertrend, P-Bars and Moon/Sun each toggle on and
    off.
 4. **Zoom.** **−**, **+** and **⤢** (fit time and price). The mouse wheel
-   zooms over the price pane; drag to pan. **↕−**, **↕+** and **Auto** scale
+   zooms over the price pane; drag to pan. **»**, in the lower right corner of
+   the price pane while the newest candle is out of view, goes back to it at the
+   same zoom, and the chart then follows new candles. **↕−**, **↕+** and **Auto** scale
    the price axis ([below](#price-scale)).
 5. **Legend.** Open, high, low, close and change for the bar under the
    cursor, and the value of every visible line.
@@ -280,16 +285,83 @@ The same rules, as a table, are in the [README](../README.md#the-chart-view).
 
 ### Lower panes
 
-Volume, RSI 14 with its 30/70 band, MACD 12/26/9, and two VAMS ribbons:
-the VAMS check bar by bar, and the latched VAMS state. Blue is bullish, red
-bearish, grey no call.
+Volume, [P-Bars](#p-bars), RSI 14 with its 30/70 band, MACD 12/26/9, and two
+VAMS ribbons: the VAMS check bar by bar, and the latched VAMS state. Blue is
+bullish, red bearish, grey no call.
 
 ![Volume, RSI, MACD and the VAMS ribbons](images/chart-panes.png)
+
+### P-Bars
+
+A p-bar is a candle whose long wick is one stray print; its tip is read as a
+price the market will trade at again. Each p-bar is a vertical line from the
+centre zero line, at the bar it printed on: **up, blue** for a target above,
+**down, red** for one below.
+
+- **Open.** A solid line, as tall as the move left from the **current price** to
+  the target, with the target and the days it has been open beside it. The
+  dashes run to the axis, where the tag gives the move left. It shortens as
+  price gets closer.
+- **Closed.** A lighter line, as tall as the move it called for when it opened.
+  Dots run to the bar where price reached the target, marked **closed day 3**
+  (or **3d** where there is little room).
+- **Expired.** Not reached in 10 trading days: the line ends in a ×.
+
+Days are trading days, and an evening bar belongs to the next one. The pane's
+title lists the open targets with the move left, the days open and two chances.
+Point at a line or a closing mark for that p-bar's own times, its opposite level
+and the 4-hour chance it started with.
+
+- **4h 40%, opposite 38%.** The next four trading hours: the chance of touching
+  the target, and of touching the **opposite level**, the same distance the other
+  way from where the p-bar opened. They start equal, because the wick's direction
+  says little about which comes first, and part as price moves. They come from the
+  distance, how far the symbol usually travels at that time of day, its volatility
+  and how busy the last 20 candles are. Once price has been to the opposite level
+  the title says **went opposite first**.
+- **By day 10 88%.** The same for the trading days left.
+
+Ordinary prices that far away are reached about as often, so neither is an edge.
+No chance is shown for a symbol whose 5-minute prices only bounce between quotes,
+or, for the 4-hour one, with under eight sessions of history.
+
+P-bars are always found on 5-minute bars with extended hours, so they are the
+same at every bar size, and with **Ext hours** off. Charts longer than that
+history (about six weeks) say where the p-bars start. The **P-Bars** layer
+button switches the pane off.
+
+### Your own studies (thinkScript)
+
+**Studies** on the Chart toolbar opens the list of your own indicators.
+**New study**, then paste a study from thinkorswim's study editor (or
+**Import .txt…** a script you saved), and **Save and show**. The script is
+checked as you type: the line under the editor says how many plots it draws
+and where, or names the first problem with its line and column. Its `input`s
+appear as a form: change a value there instead of editing the script.
+
+- A script with `declare lower;` gets its own pane under MACD, scaled to the
+  bars on screen as thinkorswim's lower panes are. Without it the plots draw
+  on the price pane and their values join the legend.
+- Plot colours, weights, dashes, histograms, points and arrows are drawn as
+  the script sets them. `AddLabel` text sits in the pane's title (or the
+  legend), as of the latest bar.
+- The tick box beside each study shows or hides it on every chart; the
+  button reads **Studies · 2** while two are on. Studies are saved by the
+  server, so every tab and browser on this machine sees the same list.
+- Not supported, and named when found: `fold`, `script { }` blocks, calling
+  another study as a function (`MACD()`), and secondary aggregation
+  (`close(period = …)`). Clouds and chart bubbles are skipped with a note.
+  `HighestAll` and `LowestAll` cover the bars on screen.
+- A study runs over the same bars the chart draws. To match a thinkorswim
+  chart of an ETF on intraday bars, turn on **Ext hours** when that chart
+  shows extended hours; futures are always the full session, adjusted for
+  rolls unless **Adjust rolls** is off.
 
 ### Intraday
 
 Intraday follows TradingView's default sessions: ETFs in regular hours
-(**Ext hours** adds pre- and post-market), ES and NQ over the full electronic
+(the **Ext hours** switch adds pre- and post-market; it reads On in green),
+ES and NQ over the full electronic
 session. A faint line marks each session break. Hourly and 4-hour bars start
 at the session open (9:30, 10:30 … ET for ETFs; 18:00, 22:00 … ET for
 futures). Intraday charts refresh every 30 seconds.
@@ -425,6 +497,27 @@ no warm-up gap. Hover for any day's open, high, low, close and change. While
 Schwab has a newer print than CBOE's file, today's candle is live, marked
 **live**.
 
+### Gamma History
+
+Net dealer gamma per day, SPX above QQQ. The dashed line and the dot mark the
+latest value; below zero, shown in parentheses, dealers are short gamma. Hover
+for any day. The range applies to both charts.
+
+Each chart draws one source, chosen by the tabs when there are two:
+
+- **An imported CSV.** For SPX, open SqueezeMetrics' page from the link under
+  the chart, press **CSV** there, then **Import CSV** here. It runs from May 2011.
+  Do this again whenever you want newer days: their terms rule out systematic
+  retrieval, so gexdash does not fetch it for you. Any file with `date` and `gex`
+  columns works, for either symbol. A new file replaces the old one.
+- **gexdash.** This app's own model over the chains it has stored. Schwab serves
+  no past open interest, so it cannot be backfilled: each session you open this
+  view, or the symbol in the Terminal, adds a point. Gaps over 5 days break the
+  line.
+
+The sources are different models. Compare a day with other days of the same
+source, not with the other source or another vendor's chart.
+
 ## 8. Time zone
 
 Click the zone tag beside the clock (it reads **ET** by default). Every time
@@ -467,6 +560,7 @@ Every screen can be linked. A link's parameters apply to that page; only
 | `chart_session` | `rth` (regular hours) or `eth` (extended), ETFs only | `&chart_session=eth` |
 | `chart_adjust` | `on` or `off`, ES and NQ only | `&chart_adjust=off` |
 | `chart_astro` | `on` or `off`: the Chart view's Moon/Sun layer | `&chart_astro=on` |
+| `chart_pbars` | `on` or `off`: the Chart view's P-Bars pane | `&chart_pbars=off` |
 
 The HTTP API behind the dashboard is documented in [api.md](api.md), and
 interactive OpenAPI docs are served at `/api/docs` while it runs.

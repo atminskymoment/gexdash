@@ -38,6 +38,7 @@ where put deltas net against call deltas, use ``dealer_sign="all_long"``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Literal
 
 import numpy as np
@@ -250,6 +251,20 @@ def total_gex_at_spot(chain: OptionChain, cfg: ExposureConfig, spot: float) -> f
     moves relative to what this predicts.
     """
     return float(_per_contract_exposure(chain, cfg, spot)["gex"].sum())
+
+
+def net_gamma(chain: OptionChain, cfg: ExposureConfig, *, after: date | None = None) -> float | None:
+    """Aggregate dealer GEX alone: ``compute(...).totals["gex"]`` without the
+    per-strike surface and the flip solve. ``after`` also drops contracts
+    expiring on or before that date. None when no contract is left."""
+    window = chain.filter_by_dte(cfg.max_dte())
+    keep = window.dte > cfg.min_dte_days
+    if after is not None:
+        keep &= window.expiry.astype("datetime64[D]") > np.datetime64(after)
+    window = window.subset(keep)
+    if len(window) == 0:
+        return None
+    return float(_per_contract_exposure(window, cfg)["gex"].sum())
 
 
 def gamma_flip(

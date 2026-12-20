@@ -1068,6 +1068,24 @@ body[data-view="vix"] .search, body[data-view="vix"] #badge-synthetic { visibili
 .vx-key.vx-na .vx-swatch { border-top-style: dotted; }
 .vx-key[aria-pressed="false"] .vx-swatch { opacity: 0.45; }
 
+/* ---- Gamma History view: SPX above QQQ, on the VIX view's card parts ---- */
+body[data-view="gamma"] .exposure-only { display: none !important; }
+body[data-view="gamma"] .search, body[data-view="gamma"] #badge-synthetic { visibility: hidden; }
+.gammaview { padding: 16px 20px; }
+.gh-cards { display: grid; gap: var(--gap); }
+.gh-cards > .card + .card { margin: 0; }
+.gh-title { margin: 0; }
+.gh-plot svg { cursor: crosshair; touch-action: pan-y; user-select: none; }
+.gh-axis { font-size: 11px; }
+.gh-zero { stroke: var(--text-muted); stroke-width: 1; shape-rendering: crispEdges; }
+.gh-line { fill: none; stroke: var(--neg); stroke-width: 1.4; stroke-linejoin: round; }
+.gh-dot, .gh-hover-dot { fill: var(--neg); stroke: var(--surface-1); stroke-width: 2; }
+.gh-last { stroke: var(--series-gold); stroke-width: 1.5; stroke-dasharray: 7 5; }
+.gh-last-dot { fill: var(--series-gold); stroke: var(--surface-1); stroke-width: 2; }
+.gh-last-text { font-size: 13px; font-weight: 700; fill: var(--text-primary); font-variant-numeric: tabular-nums; }
+.gh-foot { display: flex; gap: 8px; }
+.gh-import { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
 /* The index chart. */
 .vix-ix-legend { min-height: 58px; font-size: 11.5px; line-height: 1.55; font-variant-numeric: tabular-nums; }
 .vix-ix-legend .badge { height: 18px; font-size: 10.5px; }
@@ -1080,9 +1098,32 @@ body[data-view="vix"] .search, body[data-view="vix"] #badge-synthetic { visibili
 .vx-pane-title { font-size: 10.5px; font-weight: 600; fill: var(--text-secondary); }
 .vx-xhair line { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 
+/* Eleven layers on one tray: tighter, so the zoom group stays on their row. */
+#tech-layers button { padding: 0 8px; }
 .tech-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
 .tech-symbols button { min-width: 44px; font-weight: 620; }
 #tech-note { min-height: 14px; }
+
+/* Toolbar switches (Ext hours, Adjust rolls): on is said three ways -- the
+   thumb's side, a green track, and the word. */
+.tech-switch { gap: 7px; }
+.sw { position: relative; flex: 0 0 auto; width: 26px; height: 16px; border-radius: 999px; background: var(--switch-off); transition: background 200ms ease; }
+.sw::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; box-shadow: var(--switch-thumb-shadow); transition: transform 260ms var(--ease);
+}
+.sw-state { min-width: 20px; text-align: left; font-weight: 650; color: var(--text-muted); }
+.tech-switch[aria-checked="true"] .sw { background: var(--tone-success-fg); }
+.tech-switch[aria-checked="true"] .sw::before { transform: translateX(10px); background: var(--switch-on-thumb); }
+.tech-switch[aria-checked="true"] .sw-state { color: var(--tone-success-fg); }
+.tech-switch:disabled { opacity: 0.7; }
+
+/* »: back to the newest candle. Over the plot, only while that is out of view. */
+.chart-latest {
+  position: absolute; z-index: 5; width: 34px; height: 34px; padding: 0; border-radius: 50%;
+  background: var(--surface-1); box-shadow: var(--menu-shadow);
+}
+.chart-latest[hidden] { display: none; }
 
 .tech-wrap { position: relative; margin-top: 4px; }
 #tech-chart { transition: opacity 0.15s; }
@@ -1166,6 +1207,63 @@ body[data-view="vix"] .search, body[data-view="vix"] #badge-synthetic { visibili
 .pane-title { font-size: 10.5px; fill: var(--text-muted); font-weight: 600; }
 .pane-title .v { fill: var(--text-primary); }
 .pane-title .muted-t { fill: var(--text-muted); font-weight: 500; }
+
+/* ---- user studies (studies.js) ---- */
+.stud-line { fill: none; stroke-linejoin: round; }
+.stud-hist { fill-opacity: 0.75; }
+.stud-label-t { font-weight: 600; }
+.stud-label { color: var(--c); font-weight: 600; white-space: nowrap; }
+
+.stud-dialog {
+  width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px);
+  padding: 16px 18px; border: 0; border-radius: var(--radius);
+  background: var(--surface-1); color: var(--text-primary); box-shadow: var(--menu-shadow);
+}
+.stud-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.stud-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.stud-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.stud-head button { height: 28px; padding: 0 10px; }
+.stud-list { list-style: none; margin: 0 0 12px; padding: 0; border-top: 1px solid var(--border); }
+.stud-list li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--border); }
+.stud-list li.stud-empty { display: block; padding: 14px 2px; }
+.stud-toggle { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.stud-badge {
+  padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  background: var(--tone-neutral-bg); color: var(--tone-neutral-fg);
+}
+.stud-badge.bad { background: var(--tone-danger-bg); color: var(--tone-danger-fg); }
+.stud-editor { display: flex; flex-direction: column; gap: 8px; }
+.stud-field { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.stud-field input { flex: 1; }
+.stud-editor input[type="text"], .stud-editor input:not([type]), .stud-editor input[type="number"],
+.stud-editor select, .stud-editor textarea {
+  font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--edge); border-radius: 8px; padding: 5px 8px;
+}
+.stud-editor textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 220px;
+  font: 12px/1.45 var(--mono); tab-size: 4; white-space: pre; overflow: auto;
+}
+.stud-editor textarea:focus-visible, .stud-editor input:focus-visible, .stud-editor select:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 1px;
+}
+.stud-script-head { display: flex; align-items: baseline; gap: 10px; font-weight: 600; }
+.stud-import { height: 28px; font-weight: 500; }
+.stud-check { min-height: 14px; color: var(--text-muted); }
+.stud-check.bad { color: var(--tone-danger-fg); font-weight: 600; }
+.stud-check.good { color: var(--tone-success-fg); }
+.stud-inputs {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px;
+  margin: 0; padding: 8px 10px 10px; border: 1px solid var(--border); border-radius: 10px;
+}
+.stud-inputs legend { padding: 0 4px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.stud-in { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.stud-in span { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
+.stud-in input[type="number"], .stud-in input[type="text"], .stud-in select { width: 96px; padding: 3px 6px; }
+.stud-actions { display: flex; align-items: center; gap: 8px; }
+.stud-primary { background: var(--text-primary); color: var(--surface-1); border-color: transparent; }
+.stud-primary:hover { background: color-mix(in srgb, var(--text-primary) 85%, var(--surface-1)); }
+.stud-danger { color: var(--tone-danger-fg); }
 .axis-label.date { font-size: 10px; }
 .axis-label.year { font-weight: 700; fill: var(--text-secondary); }
 
@@ -1182,6 +1280,16 @@ body[data-view="vix"] .search, body[data-view="vix"] #badge-synthetic { visibili
 }
 
 /* ---- lunar-solar layer (astro.js), both price charts ---- */
+/* P-Bars pane (pbars.js): --c is the side's colour. Open ones are solid and
+   full strength; closed and expired ones step back. */
+.pbar-line { stroke: var(--c); stroke-width: 3; stroke-linecap: round; }
+.pbar-span { stroke: var(--c); stroke-width: 1; stroke-dasharray: 4 3; stroke-opacity: 0.7; }
+.pbar.closed .pbar-line, .pbar.expired .pbar-line { stroke-width: 2.5; stroke-opacity: 0.75; }
+.pbar.closed .pbar-span, .pbar.expired .pbar-span { stroke-dasharray: 1.5 3; stroke-opacity: 0.6; }
+.pbar circle { fill: var(--c); stroke: var(--surface-1); stroke-width: 1.5; }
+.pbar path { fill: none; stroke: var(--text-muted); stroke-width: 1.6; stroke-linecap: round; }
+.pbar-label { font-size: 9.5px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--surface-1); stroke-width: 3px; stroke-linejoin: round; }
+.pbar-label.open { font-weight: 700; fill: var(--text-primary); }
 .astro-line { fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .astro-line.lsc { stroke: var(--astro-lsc); stroke-width: 2; }
 .astro-line.d1 { stroke: var(--astro-d1); stroke-width: 1.5; }

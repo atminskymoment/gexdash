@@ -8,7 +8,8 @@
  * A third view, "chart" (the technical chart), is drawn by technicals.js from
  * its own endpoint; this file mounts it and tells it when to redraw. A
  * fourth, "vix" (the VX futures term structure beside a VIX-family index
- * chart), is drawn by vix.js the same way. The
+ * chart), is drawn by vix.js the same way, and a fifth, "gamma" (net dealer
+ * gamma per day for SPX and QQQ), by gammahist.js. The
  * scripts load as tz.js, technicals.js, app.js and share one global scope;
  * every on-screen clock time goes through tz.js.
  *
@@ -410,7 +411,7 @@ function notice(msg, isError, allowHtml) {
 
 /* --------------------------------------------------------------- render */
 
-const VIEWS = ["terminal", "columns", "chart", "vix"];
+const VIEWS = ["terminal", "columns", "chart", "vix", "gamma"];
 /** The mounted view's container: #view-terminal, #view-columns or #view-chart. */
 const activeMain = () => $(`view-${state.view}`);
 
@@ -721,6 +722,7 @@ function renderPriceChart() {
     }<br><span class="small">Every other panel is unaffected — the exposure surface does not need bars.</span></div>`;
     $("price-ohlc").textContent = "";
     $("chart-readout").hidden = true;
+    $("zoom-latest").hidden = true;
     state.chart = null;
     $("indicator-panes").innerHTML = "";
     return;
@@ -920,6 +922,7 @@ function renderPriceChart() {
     time: vTime, open: vOpen, high: vHigh, low: vLow, close: vClose,
   };
   attachCrosshair(svg);
+  techPlaceLatest($("zoom-latest"), host, techLatestOff(hi, total, state.yRange, bars.close[total - 1]), padR, padT + innerH);
 
   // Drawings, in time and price, on this render's slots (draw.js).
   const served = state.bars?.plan?.interval_served;
@@ -1247,6 +1250,17 @@ function zoomBy(factor) {
   const span = Math.min(Math.max((hi - lo) * factor, 5), total);
   let nlo = Math.min(Math.max(mid - span / 2, 0), total - span);
   state.zoom = span >= total ? null : [nlo, nlo + span];
+  renderPriceChart();
+}
+
+/** The » button: the newest candles, at the current zoom. The window and
+ *  price-scale rules are the Chart view's (technicals.js). */
+function zoomLatest() {
+  const total = state.bars?.close?.length || 0;
+  if (!total) return;
+  const [lo, hi] = visibleWindow(total);
+  state.zoom = techLatestWindow(lo, hi, total, total);
+  state.yRange = techLatestScale(state.yRange, state.bars.close[total - 1]);
   renderPriceChart();
 }
 
@@ -1925,13 +1939,13 @@ function setView(view, { reload = true } = {}) {
   uiShowSymbol(state.view === "chart" ? tech.symbol : state.symbol);
   $("f-symbol").placeholder = state.view === "chart" ? "Chart symbol" : "Search ticker";
 
-  // The VIX view has no ticker of its own to search for.
-  $("f-symbol").disabled = state.view === "vix";
+  // The VIX and Gamma History views have no ticker of their own to search for.
+  $("f-symbol").disabled = state.view === "vix" || state.view === "gamma";
 
   // A hidden container reports clientWidth 0, so every chart laid out while
   // the view was hidden has degenerate geometry. Switching must re-render,
   // not merely unhide.
-  if (reload && state.data && state.view !== "chart" && state.view !== "vix") render(state.data);
+  if (reload && state.data && (state.view === "terminal" || state.view === "columns")) render(state.data);
   if (state.view === "terminal") {
     if (!state.bars) loadBars(); else renderPriceChart();
     if (!state.breadth) loadBreadth(); else renderInternals();
@@ -1950,6 +1964,10 @@ function setView(view, { reload = true } = {}) {
     stopVixTimer();
     vixTipHide();
   }
+  if (state.view === "gamma") {
+    renderGamma();
+    loadGamma();
+  }
 }
 
 /* --------------------------------------------------------------- events */
@@ -1965,7 +1983,7 @@ uiInitSearch({
   commit: (sym) => (state.view === "chart" ? techSelectSymbol(sym) : selectSymbol(sym)),
 });
 
-["view-terminal-btn", "view-columns-btn", "view-chart-btn", "view-vix-btn"].forEach((id) =>
+["view-terminal-btn", "view-columns-btn", "view-chart-btn", "view-vix-btn", "view-gamma-btn"].forEach((id) =>
   $(id).addEventListener("click", () => setView($(id).dataset.view)));
 
 ["chk-levels", "chk-vwap", "chk-fit"].forEach((id) =>
@@ -2004,6 +2022,7 @@ $("ind-seg").querySelectorAll("button").forEach((b) =>
 
 $("zoom-in").addEventListener("click", () => zoomBy(1 / 1.5));
 $("zoom-out").addEventListener("click", () => zoomBy(1.5));
+$("zoom-latest").addEventListener("click", zoomLatest);
 $("zoom-reset").addEventListener("click", () => { state.zoom = null; state.yRange = null; renderPriceChart(); });
 $("yscale-shrink").addEventListener("click", () => scaleY(1.25));
 $("yscale-expand").addEventListener("click", () => scaleY(0.8));
@@ -2108,6 +2127,7 @@ $("btn-theme").addEventListener("click", () => {
   storeSet("gexdash-theme", root.dataset.theme);
   if (state.view === "chart") renderTechnicals();
   else if (state.view === "vix") renderVix();
+  else if (state.view === "gamma") renderGamma();
   else if (state.data) render(state.data);
 });
 
@@ -2124,6 +2144,7 @@ tzOnChange(() => {
   renderClock();
   if (state.view === "chart") renderTechnicals();
   else if (state.view === "vix") renderVix();
+  else if (state.view === "gamma") renderGamma();
   else if (state.view === "terminal" && state.bars) renderPriceChart();
 });
 $("f-tz").addEventListener("change", (e) => {
@@ -2151,6 +2172,7 @@ new ResizeObserver(([entry]) => {
   resizeTimer = setTimeout(() => {
     if (state.view === "chart") renderTechnicals();
     else if (state.view === "vix") renderVix();
+    else if (state.view === "gamma") renderGamma();
     else if (state.data) render(state.data);
     else if (state.view === "terminal" && state.bars) renderPriceChart();
   }, 150);
@@ -2159,6 +2181,7 @@ new ResizeObserver(([entry]) => {
 uiInit();
 initTechnicals();
 initVix();
+initGamma();
 drawInit("terminal", $("price-chart"));
 drawToolbar($("draw-bar-terminal"), $("price-chart"), $("draw-frame-terminal"));
 setView(urlParams.get("view") || storeGet("gexdash-view") || "terminal", { reload: false });

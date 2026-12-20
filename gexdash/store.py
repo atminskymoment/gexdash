@@ -52,6 +52,17 @@ CREATE TABLE IF NOT EXISTS chain_snapshot (
     payload      TEXT NOT NULL,
     PRIMARY KEY (instrument, snapshot_day)
 );
+
+CREATE TABLE IF NOT EXISTS gamma_daily (
+    instrument   TEXT NOT NULL,
+    snapshot_day TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL,
+    method       TEXT NOT NULL,
+    session      TEXT NOT NULL,
+    spot         REAL NOT NULL,
+    gex          REAL,
+    PRIMARY KEY (instrument, snapshot_day)
+);
 """
 
 
@@ -244,6 +255,42 @@ class ChainStore:
                 (key,),
             ).fetchall()
         return [date.fromisoformat(r[0]) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Net gamma per snapshot, for the Gamma History view (gamma.py). Derived
+    # from chain_snapshot and safe to delete: it is recomputed when missing.
+    # ------------------------------------------------------------------
+
+    def snapshot_index(self, key: str) -> list[tuple[date, str, str | None]]:
+        """(snapshot day, fetched_at, provider) of every snapshot, oldest first,
+        without reading the chains."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT snapshot_day, fetched_at, provider FROM chain_snapshot "
+                "WHERE instrument = ? ORDER BY snapshot_day", (key,),
+            ).fetchall()
+        return [(date.fromisoformat(d), f, p) for d, f, p in rows]
+
+    def gamma_rows(self, key: str) -> dict[date, dict]:
+        """Stored net gamma by snapshot day. ``gex`` is None for a snapshot
+        that has none to give (no open interest)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT snapshot_day, fetched_at, method, session, spot, gex FROM gamma_daily "
+                "WHERE instrument = ?", (key,),
+            ).fetchall()
+        return {date.fromisoformat(r[0]): dict(zip(("fetched_at", "method", "session", "spot", "gex"), r[1:]))
+                for r in rows}
+
+    def save_gamma(self, key: str, day: date, row: dict) -> None:
+        """Store one snapshot's net gamma, replacing any earlier result."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO gamma_daily "
+                "(instrument, snapshot_day, fetched_at, method, session, spot, gex) VALUES (?,?,?,?,?,?,?)",
+                (key, day.isoformat(), row["fetched_at"], row["method"], row["session"], row["spot"], row["gex"]),
+            )
+            self._conn.commit()
 
 
 #: Shown verbatim in the UI, so it says what happened and what is on screen.

@@ -56,6 +56,7 @@ invented. The VIX view never uses it: its numbers are CBOE's, or Schwab's.*
 | **Columns** | Market bias / spot & levels / zone analysis / signal chart, four panels | Reading the whole exposure surface at once |
 | **Chart** | Full-width chart, 1-minute to weekly: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 + 20/3, Supertrend, volume + volume profile, RSI, MACD, VAMS ribbons, ranges and signals | Reading trend and position for QQQ, SPY, USO, ES, NQ |
 | **VIX Term Structure** | The VX futures curve (last, settle, previous close, day range) with VIX9D/VIX/VIX3M/VIX6M/VIX1Y/VIXMO and HV10/20/30 lines, beside daily VIX1D (or VIX9D, VIX, VIX3M, VIX6M) candles with the 200-week average and RSI 14 | Contango or backwardation, and what the shortest-dated vol is doing |
+| **Gamma History** | Net dealer gamma per day since 2011 for SPX (from an imported CSV) and for QQQ (from the chains gexdash has stored), with the latest value marked across the chart | Whether dealers are long or short gamma, and how unusual that is |
 
 **Any ticker.** Type a symbol into the top bar's search, on any view: `AAPL`, `BRK.B`, `$RUT`, `/CL`. The seven above carry verified
 specs. Anything else is priced on stated generic ones: an equity or ETF at
@@ -77,6 +78,15 @@ into future dates, a dotted projected path with its highs and lows labelled,
 and the new and full moons, perigees, equinoxes and solstices. See
 [below](#the-lunar-solar-cycle). The Columns signal chart is plotted by strike,
 not by time, so the toggle does not apply to it.
+
+The Chart view also runs **your own studies**: paste a thinkorswim script
+(thinkScript) into **Studies** and it is drawn in its own pane, or on the
+price pane, over the same bars as the built-in indicators. A safe subset of
+the language runs on the server (`def`, `plot`, inputs, `if`, recursion
+through `x[1]` and `CompoundValue`, `AddLabel`, the common averages and
+extremes); anything outside it is refused with its line and column. See
+[how to use](docs/how-to-use.md#your-own-studies-thinkscript) and the
+[API](docs/api.md#user-studies-apistudies).
 
 **The VIX view's curve is end of day.** CBOE's 15-minute delayed quotes,
 which cboe.com's own term-structure chart uses, refuse scripted clients, and
@@ -331,7 +341,7 @@ layer toggles: averages, EMA, both Bollinger bands, ranges, levels, profile,
 signals, Supertrend.
 
 Intraday follows TradingView's default sessions: ETFs in regular hours (the
-**Ext hours** button adds pre- and post-market), ES and NQ over the full
+**Ext hours** switch adds pre- and post-market), ES and NQ over the full
 electronic session. Hourly and 4-hour bars are anchored to the session open
 (9:30, 10:30 … ET for ETFs; 18:00, 22:00 … ET for futures), and 1D/5D/10D count
 sessions, so 1D on a Monday morning is Friday's session. Each bar size offers
@@ -355,7 +365,8 @@ The volume profile has a strip of its own too, against the axis. **Profile gap**
 (−10 to +10, default 10) sets the bars between it and the newest one; below 0
 the newest bars run under it. On both price charts the price axis
 scales: drag it, or use the wheel over it or **↕−/↕+**; with the scale set a
-drag pans in price; a double-click or **Auto** fits the bars again.
+drag pans in price; a double-click or **Auto** fits the bars again. Zoomed away
+from the newest candle, **»** on either chart goes back to it at the same zoom.
 Signal markers that would collide move up to two slots away from their bar,
 with a dotted leader back to it. Where even that is crowded, as on a 5-year
 daily chart, a marker drops its label and the label moves to its tooltip.
@@ -457,6 +468,8 @@ gexdash/
   futures.py      contract-change roll dates and back-adjustment (thinkorswim's definition)
   breadth.py      exchange market internals from the $ADVN/$DECN symbol family
   vix.py          VIX view: CBOE's VX settlement and history files, index lines, HV, the index chart
+  gamma.py        Gamma History view: net gamma per stored chain, and the imported CSV
+  pbars.py        Chart view: P-Bars pane, stray-wick targets with the day each one closed
   greeks.py       vectorized Black-Scholes; Black-76 via the q = r identity
   american.py     CRR binomial — bounds the SPY/QQQ approximation error
   exposure.py     exposure surface, walls, flip, max pain, regime
@@ -468,7 +481,7 @@ gexdash/
   crosscheck.py   diff our greeks against the provider's
   server.py       FastAPI + SSE
   providers/      mock (synthetic) and schwab
-  static/         dashboard + ui.js + technicals.js + vix.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
+  static/         dashboard + ui.js + technicals.js + pbars.js + vix.js + gammahist.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
 docs/             how-to-use · api · methodology · data-sources · architecture
   images/         the guide's screenshots (synthetic data)
   media/          the narrated tour (MP4 + subtitles) and the README preview GIF

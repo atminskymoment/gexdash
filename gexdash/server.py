@@ -18,6 +18,9 @@ Endpoints
 ``GET /api/vix/term-structure`` the VIX view: VX futures curve, index lines, HV10/20/30
 ``GET /api/vix/index``        the VIX view: daily candles of VIX1D (or VIX9D...), RSI 14, 200-week average
 
+``GET /api/gamma/history``    the Gamma History view: net dealer gamma per day, SPX or QQQ
+``POST /api/gamma/import``    replace a symbol's imported gamma history with a CSV
+
 ``astro=true`` on either chart endpoint adds the lunar-solar cycle (``cycles.py``).
 ``GET /api/auth/status``      Schwab token state; ``POST /api/auth/exchange`` and
                               ``POST /api/auth/logout`` complete or drop it
@@ -43,7 +46,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import cycles, exposure, futures, instruments, interpretation, technicals, vix
+from . import cycles, exposure, futures, gamma, instruments, interpretation, pbars, studies, technicals, vix
 from .exposure import EXPIRY_WINDOWS, ExposureConfig
 from .providers import build_provider
 from .sessions import market_phase, trim_sessions
@@ -532,6 +535,33 @@ async def _astro_block(inst, source, *, bar_stamps, kind: str, minutes: int | No
     )
 
 
+async def _pbars_block(inst, source, *, chart, first: int, iv, adjusted: bool) -> dict:
+    """The P-Bars pane for one chart (``pbars.py``), or a reason.
+
+    Found on the 5-minute extended-hours bars the 5-minute chart fetches,
+    shared through ``_tech_bars``, then indexed to this chart's bars. Futures
+    are adjusted for contract changes when the chart is, so targets sit on
+    the same price scale.
+    """
+    session = "futures" if inst.is_future else "eth"
+    plan, _ = technicals.plan_for("5D", "5m", session=session)
+    try:
+        five, _ = await _tech_bars(inst, source, plan)
+    except _NoBars as exc:
+        return {"available": False, "reason": f"5-minute history did not load: {exc}"}
+    shift = technicals.SESSIONS[session]["date_shift"]
+
+    def work() -> dict:
+        series = futures.back_adjust(five)[0] if adjusted else five
+        block = pbars.find(series, shift_hours=shift)
+        block["items"] = pbars.place(
+            block["items"], times=chart.time[first:], high=chart.high[first:], low=chart.low[first:],
+            kind=iv.kind, minutes=iv.minutes, shift_hours=shift)
+        return {"available": True, **block}
+
+    return await asyncio.to_thread(work)
+
+
 @app.get("/api/technicals")
 async def api_technicals(
     symbol: str = Query("QQQ"),
@@ -543,6 +573,10 @@ async def api_technicals(
     st_mult: float = Query(3.0, gt=0, le=20, description="Supertrend ATR multiplier"),
     adjust: bool = Query(True, description="futures: adjust for contract changes, as thinkorswim does"),
     astro: bool = Query(False, description="add the lunar-solar cycle, its derivatives, projection and events"),
+    with_pbars: bool = Query(False, alias="pbars",
+                             description="add the p-bars: stray-wick targets, open, closed and expired"),
+    studies_ids: str = Query("", alias="studies", max_length=600,
+                             description="comma-separated ids of saved user studies (/api/studies) to run"),
 ):
     """The technical chart: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 and
     20/3, RSI, MACD, volume and volume profile, 3M/52W levels, ranges, the
@@ -561,6 +595,15 @@ async def api_technicals(
     cycle and its two derivatives per bar, future slots past the last bar
     with the projected path and its highs and lows, and the Moon and Sun
     events in the window. Its rules join ``rules`` and its notes ``notes``.
+
+    ``pbars=true`` adds a ``pbars`` block (``pbars.py``): the stray-wick
+    targets found on 5-minute extended-hours bars, each open, closed or
+    expired, indexed to these bars. Its rules join ``rules``.
+
+    ``studies=id,id`` adds a ``studies`` list: each saved thinkScript study
+    run over the same bars as the built-in indicators (warm-up included,
+    contract changes adjusted) and trimmed to the window. A study that cannot
+    run carries ``error``; the rest of the chart is unaffected.
     """
     inst = _resolve(symbol)
     iv = technicals.TECH_INTERVALS.get(interval)
@@ -642,6 +685,19 @@ async def api_technicals(
             payload["rules"] = [*payload["rules"], *block["rules"]]
         else:
             notes.append(f"Lunar-solar cycle unavailable: {block.get('reason')}")
+    if with_pbars:
+        block = await _pbars_block(inst, source, chart=bars, first=first, iv=iv, adjusted=adjusted)
+        payload["pbars"] = block
+        if block["available"]:
+            payload["rules"] = [*payload["rules"], *pbars.RULES]
+            if block["since"][:10] > payload["time"][0][:10]:
+                notes.append(f"P-Bars start {block['since'][:10]}, with the 5-minute history fetched.")
+    study_ids = [s for s in (x.strip() for x in studies_ids.split(",")) if s][:studies.MAX_STUDIES]
+    if study_ids:
+        payload["studies"] = await asyncio.to_thread(
+            studies.evaluate_for_chart, study_ids, bars, first=first,
+            aggregation_ms=_aggregation_ms(iv),
+        )
     payload.update({
         "available": True,
         "symbol": inst.key,
@@ -661,6 +717,66 @@ async def api_technicals(
         "caps": technicals.capabilities(),
     })
     return payload
+
+
+def _aggregation_ms(iv: technicals.TechInterval) -> int:
+    """The bar size as thinkScript's GetAggregationPeriod() reports it."""
+    if iv.intraday:
+        return iv.minutes * 60_000
+    return 7 * 86_400_000 if iv.kind == "weekly" else 86_400_000
+
+
+# ---------------------------------------------------------------------
+# User studies: thinkScript saved for the Chart view (studies.py)
+# ---------------------------------------------------------------------
+
+
+def _study_error(exc: Exception) -> HTTPException:
+    detail = exc.to_dict() if isinstance(exc, studies.ThinkScriptError) else {"message": str(exc)}
+    return HTTPException(422, detail)
+
+
+@app.get("/api/studies")
+async def api_studies_list():
+    """Saved studies, each with its script's inputs and plots (or its error)."""
+    return {"studies": await asyncio.to_thread(studies.list_studies),
+            "path": str(studies.studies_path())}
+
+
+@app.post("/api/studies/validate")
+async def api_studies_validate(payload: dict = Body(...)):
+    """Parse a script without saving it. 200 either way, with ``ok``."""
+    return await asyncio.to_thread(studies.check, str(payload.get("script", "")))
+
+
+@app.post("/api/studies")
+async def api_studies_create(payload: dict = Body(...)):
+    """Save a study: ``{name, script, inputs?, enabled?}``. 422 with the
+    line and column when the script cannot run."""
+    try:
+        return await asyncio.to_thread(studies.create, payload)
+    except studies.ThinkScriptError as exc:
+        raise _study_error(exc) from None
+
+
+@app.put("/api/studies/{study_id}")
+async def api_studies_update(study_id: str, payload: dict = Body(...)):
+    """Change any of name, script, inputs, enabled."""
+    try:
+        return await asyncio.to_thread(studies.update, study_id, payload)
+    except studies.StudyNotFound:
+        raise HTTPException(404, f"no study {study_id!r}") from None
+    except studies.ThinkScriptError as exc:
+        raise _study_error(exc) from None
+
+
+@app.delete("/api/studies/{study_id}")
+async def api_studies_delete(study_id: str):
+    try:
+        await asyncio.to_thread(studies.delete, study_id)
+    except studies.StudyNotFound:
+        raise HTTPException(404, f"no study {study_id!r}") from None
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------------
@@ -768,6 +884,67 @@ async def api_vix_index(
         return {"available": False, "symbol": symbol, "reason": f"CBOE's {symbol} history could not be read: {exc}"}
     payload["provider"] = get_provider().name
     return payload
+
+
+# ---------------------------------------------------------------------
+# Gamma History view (gamma.py)
+# ---------------------------------------------------------------------
+
+
+def _gamma_symbol(symbol) -> str:
+    key = str(symbol or "").strip().upper()
+    if key not in gamma.SYMBOLS:
+        raise HTTPException(400, f"symbol must be one of {list(gamma.SYMBOLS)}")
+    return key
+
+
+@app.get("/api/gamma/history")
+async def api_gamma_history(
+    symbol: str = Query("SPX", description=" ".join(gamma.SYMBOLS)),
+    source: str = Query("auto", pattern="^(auto|imported|gexdash)$",
+                        description="imported: the reader's CSV; gexdash: the stored chain snapshots"),
+    record: bool = Query(False, description="first fetch the chain if the stored one is over 12 hours old, "
+                                            "so the current session is in the gexdash series"),
+):
+    """Net dealer gamma per day, in dollars, oldest first.
+
+    `date`, `gex` and `price` are parallel arrays from one source, never a splice of two: the
+    models differ too much in level. `sources` lists what each one holds. Returns 200 with
+    `{"available": false, "reason": ...}` when the chosen source has no days.
+
+    `record=true` uses the same cached chain as `/api/exposure`. It does nothing in mock mode:
+    synthetic chains are never part of this series.
+    """
+    key = _gamma_symbol(symbol)
+    provider = get_provider()
+    note = None
+    if record and provider.name != "mock":
+        try:
+            chain = await asyncio.to_thread(provider.get_chain, instruments.resolve(key), max_dte=60)
+            if chain.meta.get("stale") or chain.meta.get("oi_unavailable"):
+                note = f"The latest {key} chain was not recorded: {chain.meta.get('degraded_reason') or 'it is stale'}."
+        except Exception as exc:  # the stored history is still worth drawing
+            note = f"The latest {key} chain could not be fetched ({str(exc)[:160]})."
+    payload = await asyncio.to_thread(gamma.history, provider.store, key, source)
+    if note:
+        payload["notes"].append(note)
+    return payload
+
+
+@app.post("/api/gamma/import")
+async def api_gamma_import(payload: dict = Body(...)):
+    """Replace a symbol's imported history: `{"symbol": "SPX", "csv": "date,gex..."}`.
+
+    The file needs a `date` column and a `gex` column in dollars; `price` is optional. 422 with
+    the reason when it cannot be read, and the previous import is kept.
+    """
+    key = _gamma_symbol(payload.get("symbol"))
+    try:
+        parsed = await asyncio.to_thread(gamma.save_import, key, str(payload.get("csv") or ""))
+    except gamma.GammaImportError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"symbol": key, "label": parsed["label"], "count": len(parsed["date"]),
+            "first": parsed["date"][0], "last": parsed["date"][-1]}
 
 
 # ---------------------------------------------------------------------
@@ -998,7 +1175,7 @@ async def api_meta():
         "dealer_signs": ["long_calls_short_puts", "short_calls_long_puts", "all_long"],
         "flip_methods": ["spot_solve", "cumulative"],
         "provider": get_provider().name,
-        "views": ["columns", "terminal", "chart", "vix"],
+        "views": ["columns", "terminal", "chart", "vix", "gamma"],
         "chart": capability_matrix(),
         "technicals": technicals.capabilities(),
         "exchanges": FAMILY_EXCHANGE,

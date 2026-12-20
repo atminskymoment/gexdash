@@ -12,8 +12,12 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `GET` | `/api/history` | Intraday OHLCV bars + VWAP (optional capability) |
 | `GET` | `/api/breadth` | Exchange market internals + session A/D line (optional) |
 | `GET` | `/api/technicals` | Chart view, 1m to weekly: averages, bands, Supertrend, profile, VAMS, signals (optional) |
+| `GET` `POST` `PUT` `DELETE` | `/api/studies` | User studies: thinkorswim scripts saved for the Chart view |
+| `POST` | `/api/studies/validate` | Parse a script without saving it: its plots and inputs, or the error's line and column |
 | `GET` | `/api/vix/term-structure` | VIX view: VX futures curve (end of day), index lines, HV10/20/30 |
 | `GET` | `/api/vix/index` | VIX view: daily candles of VIX1D (or VIX9D, VIX, VIX3M, VIX6M), RSI 14, 200-week average |
+| `GET` | `/api/gamma/history` | Gamma History view: net dealer gamma per day, SPX or QQQ |
+| `POST` | `/api/gamma/import` | Replace a symbol's imported gamma history with a CSV |
 | `POST` | `/api/refresh` | Force a chain pull, bypassing the cache |
 | `GET` | `/api/meta` | Instruments, families, valid parameter values, session |
 | `GET` | `/api/symbol` | What a typed ticker resolves to: registered or generic specs, and whether exposure is available |
@@ -344,6 +348,8 @@ curl "http://127.0.0.1:8420/api/technicals?symbol=QQQ&range=1Y&interval=1D"
 | `st_mult` | `3.0` | Supertrend ATR multiplier |
 | `adjust` | `true` | ES/NQ: adjust for contract changes (thinkorswim's option). Ignored for ETFs |
 | `astro` | `false` | add the lunar-solar [`astro` block](#the-astro-block); its rules join `rules` and its notes `notes` |
+| `pbars` | `false` | add the [`pbars` block](#the-pbars-block); its rules join `rules` |
+| `studies` | — | comma-separated ids of saved [user studies](#user-studies-apistudies) to run; adds a `studies` list |
 
 Each interval offers its own ranges (`caps.intervals[].ranges`): 1-minute
 offers 1D and 5D, 4-hour offers 1M to 6M, daily offers 3M to 5Y. A range the
@@ -480,6 +486,99 @@ payload is unaffected. Intraday charts get the lines and events at their bar
 times and no `future` slots, with a note saying so. Exchange holidays are not
 modelled in future dates.
 
+### The `pbars` block
+
+`pbars=true` on `/api/technicals` adds the p-bars (`pbars.py`): stray-wick
+targets, found on 5-minute extended-hours bars whatever the chart's bar size,
+and indexed to the chart's bars.
+
+```jsonc
+"pbars": {
+  "available": true,             // false with a "reason" when 5-minute history fails
+  "price": 679.26,               // the last 5-minute close, which open moves are measured from
+  "since": "2026-11-09T05:00:00",
+  "items": [{
+    "side": "down", "tip": 638.46, "ref": 650.92, "move": -12.46,   // move = tip - ref, at the open
+    "time": "2026-12-17T13:10:00", "status": "open",                // open | closed | expired
+    "days": 1,                   // trading days from the p-bar to its close, its expiry, or now
+    "end_time": null, "chance": 20.7, "forming": false,
+    "opp": 663.62, "opp_time": "2026-12-17T16:45:00", "opp_days": 0,  // the same distance the other way
+    "chance_4h": 0.6, "opp_chance_4h": null, "chance_4h_start": 9.6,
+    "i": 840, "end_i": 1436      // slots in `time`; i is -1 for one from before the window
+  }],
+  "jumpy": false,                // true: prices too erratic, so every chance is null
+  "params": {"min_wick_x": 5.0, "min_wick_pct": 0.3, "active_sessions": 10, ...}
+}
+```
+
+`chance` (open ones only) is the chance in % of a touch in the trading days
+left, from distance, volatility and time. `chance_4h` and `opp_chance_4h` are
+the chances of touching `tip` and `opp` in the next four trading hours (null
+once ended; `opp_chance_4h` also once `opp` was reached), and `chance_4h_start`
+is what both were when the p-bar was confirmed. `forming` is true until the bar that
+confirms the p-bar has closed.
+
+## User studies: `/api/studies`
+
+A user study is a thinkorswim script (thinkScript) saved on the server and
+run over the Chart view's bars. `/api/technicals?studies=id,id` returns each
+one beside the built-in indicators, computed over the same history (warm-up
+included, futures adjusted for contract changes when `adjust` is on) and
+trimmed to the window. What runs and what is refused is listed in
+[`thinkscript.py`](../gexdash/thinkscript.py)'s docstring and under *What
+runs* in the Studies dialog.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| `GET` | `/api/studies` | — | `{studies: [study], path}` |
+| `POST` | `/api/studies/validate` | `{script}` | `{ok: true, summary}` or `{ok: false, error}`, always `200` |
+| `POST` | `/api/studies` | `{name?, script, inputs?, enabled?}` | the saved study; `422` with `{message, line, col, text}` if the script cannot run |
+| `PUT` | `/api/studies/{id}` | any of `name`, `script`, `inputs`, `enabled` | the study; `404` if unknown, `422` as above |
+| `DELETE` | `/api/studies/{id}` | — | `{ok: true}`; `404` if unknown |
+
+A study is `{id, name, script, inputs, enabled, updated, summary, error}`.
+`summary` is `{lower, inputs: [{name, type, default, options?}], plots,
+notes}`; `type` is `number`, `boolean`, `text`, `price`, `averagetype` or
+`enum`. `inputs` holds only the values changed from the script's defaults,
+keyed by the input's name as written; a value of the wrong type is a `422`. An
+empty name takes the script's first comment line.
+
+Studies are stored in `$GEXDASH_HOME/studies.json` (`~/.gexdash` by
+default), created on the first save.
+
+In `/api/technicals`, each entry of `studies` is:
+
+For a study that writes out MACD (`declare lower;`, `plot Value = …;`,
+`plot ZeroLine = 0;` in grey, and an `AddLabel` in cyan):
+
+```json
+{
+  "id": "5e67142711", "name": "MACD", "lower": true, "error": null,
+  "plots": [{"name": "Value", "values": [1.84, 1.79, …], "color": null,
+             "weight": 1, "style": "line", "hidden": false},
+            {"name": "ZeroLine", "values": [0, 0, …], "color": "#9e9e9e",
+             "weight": 1, "style": "line", "hidden": false}],
+  "labels": [{"text": "MACD 1.79", "color": "#22d3ee"}],
+  "notes": []
+}
+```
+
+`values` are indexed like the bars (`null` where the script gives NaN).
+`style` is `line`, `dashes`, `histogram`, `points`, `arrow_up`/`arrow_down`
+(at the value) or `bool_arrow_up`/`bool_arrow_down`/`bool_points` (at the bar
+where the value is true). `color` is `null` where the script set none.
+`labels` are `AddLabel`s evaluated at the last bar. A study that cannot run
+(a script error, an input out of range, an unknown id) has `error` set and no
+plots, and the rest of the payload is unaffected.
+
+Semantics where thinkorswim leaves room: `x[n]` before the first bar is NaN;
+`Average`, `Sum`, `StDev` and `WMA` are NaN until their window is full;
+`Highest` and `Lowest` use the bars available and skip NaN; `ExpAverage` and
+`WildersAverage` start at the first value, as the Chart view's MACD does;
+`HighestAll` and `LowestAll` cover the bars on the chart, not the warm-up;
+`GetAggregationPeriod()` is the bar size in milliseconds (`AggregationPeriod.DAY`
+is 86,400,000).
+
 ## `GET /api/symbol`
 
 What a typed symbol resolves to, before anything is fetched for it. Every
@@ -562,6 +661,39 @@ plausible numbers.
 {"available": false, "exchange": "NASDAQ",
  "reason": "no breadth symbols defined for 'NASDAQ'"}
 ```
+
+## `GET /api/gamma/history`
+
+Net dealer gamma per day, in dollars, oldest first. One source at a time: the
+models differ too much in level to join.
+
+```bash
+curl "http://127.0.0.1:8420/api/gamma/history?symbol=SPX"
+```
+
+| Parameter | Default | Notes |
+|---|---|---|
+| `symbol` | `SPX` | `SPX` or `QQQ`; 400 otherwise |
+| `source` | `auto` | `imported` (the CSV), `gexdash` (stored chains), or `auto`: the CSV when there is one |
+| `record` | `false` | First fetch the chain if the stored one is over 12 hours old. Ignored in mock mode |
+
+```jsonc
+{"available": true, "symbol": "SPX", "source": "imported", "source_label": "SqueezeMetrics",
+ "sources": [{"key": "imported", "label": "SqueezeMetrics", "count": 3933, "first": "2011-05-02", "last": "2026-12-18"},
+             {"key": "gexdash", "label": "gexdash", "count": 2, "first": "2026-08-10", "last": "2026-11-23"}],
+ "date": ["2011-05-02", "…"], "gex": [1897312571.486, "…"], "price": [1361.22, "…"],
+ "fetched_at": null,          // gexdash series: when each chain was fetched
+ "notes": ["…"]}
+```
+
+With no days it is `{"available": false, "reason": "…"}`, still with a 200.
+
+## `POST /api/gamma/import`
+
+`{"symbol": "SPX", "csv": "date,gex\n…"}`. Needs a date column (ISO or
+M/D/YYYY) and a `gex` column in dollars; `price` is optional. The file replaces
+the previous import and is kept at `$GEXDASH_HOME/gamma/<SYMBOL>.csv`. 422 with
+the reason when it cannot be read, and the previous import stays.
 
 ## `GET /api/vix/term-structure`
 
@@ -665,7 +797,7 @@ http://127.0.0.1:8420/?view=chart&chart=ES&chart_range=2Y&chart_interval=1D&char
 | Parameter | Values | Resolution order |
 |---|---|---|
 | `symbol` | any symbol, as `/api/symbol` reads it | URL → `SPX` |
-| `view` | `terminal` `columns` `chart` `vix` | URL → stored preference → `terminal` (a URL value is also stored) |
+| `view` | `terminal` `columns` `chart` `vix` `gamma` | URL → stored preference → `terminal` (a URL value is also stored) |
 | `theme` | `light` `dark` | URL → stored preference → OS `prefers-color-scheme` |
 | `tz` | `exchange`, `local`, or any IANA zone | URL → stored preference → `exchange` (New York) |
 | `chart` | any symbol; `QQQ` `SPY` `USO` `ES` `NQ` have tabs | URL → stored preference → `QQQ` |
@@ -674,6 +806,7 @@ http://127.0.0.1:8420/?view=chart&chart=ES&chart_range=2Y&chart_interval=1D&char
 | `chart_session` | `rth` `eth` (ETFs) | URL → stored preference → `rth` |
 | `chart_adjust` | `on` `off` (ES, NQ) | URL → stored preference → `on` |
 | `chart_astro` | `on` `off`: the Chart view's Moon/Sun layer | URL → stored preference → `off` |
+| `chart_pbars` | `on` `off`: the Chart view's P-Bars pane | URL → stored preference → `on` |
 
 Apart from `view`, a value in the URL applies to that page and is not stored;
 choosing in the page stores it. `tz` is display only: nothing sent to the

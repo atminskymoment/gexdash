@@ -233,6 +233,18 @@ it. A mismatch means a symbol is mapped to the wrong series — which would
 otherwise produce entirely plausible numbers, this project's recurring failure
 mode.
 
+### Gamma History view
+
+Schwab serves no past open interest, so past dealer gamma cannot be computed
+from it. Checked on 2026-12-19:
+
+| Source | What it has | Used for |
+|---|---|---|
+| SqueezeMetrics `DIX.csv`, the CSV button at `squeezemetrics.com/monitor/dix` | S&P 500 GEX, daily from 2011-05-02 | SPX, imported by hand: their terms rule out systematic retrieval |
+| Chains stored in `chains.db` | One point per session a chain was fetched in | QQQ, and SPX's second tab |
+| Nomura's "SPX Gamma, History (Dealer Agg)" | Client research, no public data | Nothing. Read off a screenshot of it, SqueezeMetrics has the same sign on about 78% of days since 2019, with a correlation of only about 0.3 |
+| A free daily QQQ history | None found | |
+
 ### VIX view: CBOE end-of-day files
 
 The VIX view needs the VX futures curve, the VIX-family index levels and a

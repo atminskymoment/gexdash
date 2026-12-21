@@ -19,6 +19,7 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `GET` | `/api/playbook` | The Playbook card: greek checks, first target, volume check, extension zone |
 | `GET` | `/api/gamma/history` | Gamma History view: net dealer gamma per day, SPX or QQQ |
 | `POST` | `/api/gamma/import` | Replace a symbol's imported gamma history with a CSV |
+| `GET` | `/api/pbars/scan` | P-Bars view: every open p-bar of QQQ, SPY, the Nasdaq-100 top 25 and the Dow 30 |
 | `POST` | `/api/refresh` | Force a chain pull, bypassing the cache |
 | `GET` | `/api/meta` | Instruments, families, valid parameter values, session |
 | `GET` | `/api/symbol` | What a typed ticker resolves to: registered or generic specs, and whether exposure is available |
@@ -725,6 +726,47 @@ With no days it is `{"available": false, "reason": "…"}`, still with a 200.
 M/D/YYYY) and a `gex` column in dollars; `price` is optional. The file replaces
 the previous import and is kept at `$GEXDASH_HOME/gamma/<SYMBOL>.csv`. 422 with
 the reason when it cannot be read, and the previous import stays.
+
+## `GET /api/pbars/scan`
+
+Every open p-bar of QQQ, SPY, the 25 largest Nasdaq-100 holdings and the 30
+Dow stocks (`pbarscan.py`; 49 tickers, as the two stock lists share 8). Each stock's 5-minute
+extended-hours bars are fetched as the Chart view's P-Bars pane fetches them,
+six at a time, and its p-bars found the same way (`pbars.py`).
+
+```bash
+curl "http://127.0.0.1:8420/api/pbars/scan"
+```
+
+| Parameter | Default | Notes |
+|---|---|---|
+| `refresh` | `false` | Scan again now. A scan under 20 seconds old is returned instead |
+
+```jsonc
+{"available": true, "provider": "schwab", "synthetic": false,
+ "scanned_at": "2026-12-20T21:40:12+00:00", "age_seconds": 0.0,
+ "lists_as_of": "2026-12-18",
+ "groups": {"etf": {"label": "QQQ & SPY", "source": "…", "symbols": ["QQQ", "SPY"]},
+            "ndx": {"label": "Nasdaq-100 top 25", "source": "…", "symbols": ["AAPL", "NVDA", "…"]},
+            "dow": {"label": "Dow 30", "source": "…", "symbols": ["AAPL", "AMGN", "…"]}},
+ "symbols": [{"symbol": "COST", "name": "Costco Wholesale", "groups": ["ndx"], "ok": true,
+              "price": 1040.31, "last_bar": "2026-12-19T00:55:00", "since": "…",
+              "jumpy": false, "open": 2, "synthetic": false},
+             {"symbol": "SPCX", "name": "…", "groups": ["ndx"], "ok": false, "reason": "no candles returned …"}],
+ "items": [{"symbol": "COST", "side": "down", "tip": 1035.87, "ref": 1039.8, "price": 1040.31,
+            "left": -4.44, "left_pct": -0.43,       // tip - price, and in % of price
+            "move": -3.93, "time": "2026-12-18T21:10:00", "days": 0, "forming": false,
+            "chance": 94.1, "chance_4h": 38.3, "chance_4h_start": 40.2,
+            "opp": 1043.74, "opp_chance_4h": 28.4, "went_opposite": false}],
+ "rules": [{"key": "pbar_scan", "…": "…"}], "notes": [], "params": {"…": "…"}}
+```
+
+`items` holds open p-bars only, highest `chance` (by day 10) first, with no
+chance last; the fields are the [`pbars` block](#the-pbars-block)'s.
+`went_opposite` is true once price has reached `opp`. A stock whose fetch fails
+is in `symbols` with `ok: false` and the reason; the rest still scan. A scan is
+kept for two minutes. With no stock loaded, or a provider without price
+history, it is `{"available": false, "reason": "…"}`, still with a 200.
 
 ## `GET /api/vix/term-structure`
 

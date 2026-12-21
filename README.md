@@ -57,6 +57,7 @@ invented. The VIX view never uses it: its numbers are CBOE's, or Schwab's.*
 | **Chart** | Full-width chart, 1-minute to weekly: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 + 20/3, Supertrend, volume + volume profile, RSI, MACD, VAMS ribbons, ranges and signals | Reading trend and position for QQQ, SPY, USO, ES, NQ |
 | **VIX Term Structure** | The VX futures curve (last, settle, previous close, day range) with VIX9D/VIX/VIX3M/VIX6M/VIX1Y/VIXMO and HV10/20/30 lines, beside daily VIX1D (or VIX9D, VIX, VIX3M, VIX6M) candles with the 200-week average and RSI 14 | Contango or backwardation, and what the shortest-dated vol is doing |
 | **Gamma History** | Net dealer gamma per day since 2011 for SPX (from an imported CSV) and for QQQ (from the chains gexdash has stored), with the latest value marked across the chart | Whether dealers are long or short gamma, and how unusual that is |
+| **P-Bars** | Every open p-bar of QQQ, SPY, the 25 largest Nasdaq-100 holdings and the 30 Dow stocks in one table, ranked by the chance of a touch by day 10 or in the next 4 hours, with the rows over a chosen threshold highlighted | Which stray-wick targets are near enough to be reached, across 49 tickers at once |
 
 **Any ticker.** Type a symbol into the top bar's search, on any view: `AAPL`, `BRK.B`, `$RUT`, `/CL`. The seven above carry verified
 specs. Anything else is priced on stated generic ones: an equity or ETF at
@@ -170,7 +171,10 @@ Override per instrument without editing code:
 
 ³ **ES and NQ exposure does not work on Schwab.** The maths is implemented and
 tested, but only against the mock provider. Schwab's `/chains` answers `400`
-for `/ES` and `/NQ` (checked 2026-11-23). Their price history does load: a
+for `/ES` and `/NQ`, and for their dated contracts (checked 2026-11-23, and
+again on 2026-12-20 with the futures market open). Their live quotes do load:
+Schwab answers `/ES` as the active contract (`/ESH27`), and gexdash reads it
+back as `/ES`. Their price history loads too: a
 series whose last price fails the instrument's plausibility band is refused,
 because bare `ES` is Eversource Energy, and one that passes is drawn with an
 "unverified" note. It is the front month. Both charts adjust it for
@@ -471,6 +475,7 @@ gexdash/
   gamma.py        Gamma History view: net gamma per stored chain, and the imported CSV
   playbook.py     Playbook card: an analyst's read of the greeks by rule -- checks, target, volume, zone
   pbars.py        Chart view: P-Bars pane, stray-wick targets with the day each one closed
+  pbarscan.py     P-Bars view: QQQ & SPY, the Nasdaq-100 top 25 and Dow 30 lists, one row per open p-bar
   greeks.py       vectorized Black-Scholes; Black-76 via the q = r identity
   american.py     CRR binomial — bounds the SPY/QQQ approximation error
   exposure.py     exposure surface, walls, flip, max pain, regime
@@ -483,7 +488,7 @@ gexdash/
   crosscheck.py   diff our greeks against the provider's
   server.py       FastAPI + SSE
   providers/      mock (synthetic) and schwab
-  static/         dashboard + ui.js + technicals.js + pbars.js + playbook.js + vix.js + gammahist.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
+  static/         dashboard + ui.js + technicals.js + pbars.js + playbook.js + vix.js + gammahist.js + pbarscan.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
 docs/             how-to-use · api · methodology · data-sources · architecture
   images/         the guide's screenshots (synthetic data)
   media/          the narrated tour (MP4 + subtitles) and the README preview GIF

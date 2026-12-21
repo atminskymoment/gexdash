@@ -21,6 +21,8 @@ Endpoints
 ``GET /api/gamma/history``    the Gamma History view: net dealer gamma per day, SPX or QQQ
 ``POST /api/gamma/import``    replace a symbol's imported gamma history with a CSV
 
+``GET /api/pbars/scan``       the P-Bars view: open p-bars of QQQ, SPY, the Nasdaq-100 top 25 and the Dow 30
+
 ``astro=true`` on either chart endpoint adds the lunar-solar cycle (``cycles.py``).
 ``GET /api/auth/status``      Schwab token state; ``POST /api/auth/exchange`` and
                               ``POST /api/auth/logout`` complete or drop it
@@ -39,6 +41,7 @@ import asyncio
 import json
 import os
 import time
+from dataclasses import asdict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -47,7 +50,10 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import autosave, cycles, exposure, futures, gamma, instruments, interpretation, pbars, playbook, studies, technicals, vix
+from . import (
+    autosave, cycles, exposure, futures, gamma, instruments, interpretation, pbars, pbarscan, playbook, studies,
+    technicals, vix,
+)
 from .exposure import EXPIRY_WINDOWS, ExposureConfig
 from .providers import build_provider
 from .sessions import EXCHANGE_TZ, market_phase, trim_sessions
@@ -125,6 +131,7 @@ def set_provider(provider: CachedProvider) -> None:
     _vix_quote_cache.clear()
     _play_cache.clear()
     _play_chains.clear()
+    _scan_cache.clear()
 
 
 def _config(
@@ -746,6 +753,104 @@ async def api_technicals(
         "caps": technicals.capabilities(),
     })
     return payload
+
+
+# ---------------------------------------------------------------------
+# P-Bars scan (pbarscan.py)
+# ---------------------------------------------------------------------
+
+#: One scan serves every visit for this long: it is one fetch per stock.
+_SCAN_TTL_SECONDS = 120.0
+#: A rescan asked for sooner than this gets the last one.
+_SCAN_MIN_SECONDS = 20.0
+#: Fetches in flight at once, well inside Schwab's 120 requests a minute.
+_SCAN_CONCURRENCY = 6
+_scan_cache: dict[str, tuple[float, dict]] = {}
+_scan_lock = asyncio.Lock()
+
+
+async def _scan_one(symbol: str, source, plan, shift: float, sem: asyncio.Semaphore) -> dict:
+    """One stock's open p-bars and how its fetch went. Never raises: a stock
+    that fails is a row in ``symbols`` with the reason."""
+    out = {"symbol": symbol, "name": pbarscan.names().get(symbol, symbol), "groups": pbarscan.groups_of(symbol)}
+    try:
+        inst = _resolve(symbol)
+        async with sem:
+            bars, _ = await _tech_bars(inst, source, plan)
+    except HTTPException as exc:
+        return {**out, "ok": False, "reason": str(exc.detail)}
+    except _NoBars as exc:
+        return {**out, "ok": False, "reason": str(exc)}
+    if len(bars) < 3:
+        return {**out, "ok": False, "reason": f"only {len(bars)} bar(s) returned"}
+    block = await asyncio.to_thread(pbars.find, bars, shift_hours=shift)
+    found = pbarscan.rows(symbol, block)
+    return {**out, "ok": True, "price": block["price"], "last_bar": str(bars.time[-1]),
+            "since": block["since"], "jumpy": block["jumpy"], "open": len(found),
+            "synthetic": bool((bars.meta or {}).get("synthetic")), "items": found}
+
+
+@app.get("/api/pbars/scan")
+async def api_pbars_scan(
+    refresh: bool = Query(False, description="scan again now, unless the last scan is under 20 seconds old"),
+):
+    """Every open p-bar of the 25 largest Nasdaq-100 holdings and the 30 Dow
+    stocks (``pbarscan.py``), for the P-Bars view.
+
+    Each stock's 5-minute extended-hours bars are fetched as the Chart view's
+    P-Bars pane fetches them, and its p-bars found the same way. ``items``
+    holds the open ones, highest chance by day 10 first; ``symbols`` says
+    how each stock's fetch went, so one that failed is named, not dropped.
+    The scan is kept for two minutes. Returns 200 with ``{"available":
+    false, "reason": ...}`` when the provider cannot serve bars.
+    """
+    provider = get_provider()
+    source = getattr(provider, "provider", provider)
+    if not isinstance(source, PriceHistoryProvider):
+        return {"available": False, "reason": f"the {provider.name} provider does not supply price history"}
+
+    async with _scan_lock:
+        cached = _scan_cache.get("all")
+        now = time.monotonic()
+        if cached and now - cached[0] < (_SCAN_MIN_SECONDS if refresh else _SCAN_TTL_SECONDS):
+            return {**cached[1], "age_seconds": round(now - cached[0], 1)}
+
+        plan, _ = technicals.plan_for("5D", "5m", session="eth")
+        shift = technicals.SESSIONS["eth"]["date_shift"]
+        sem = asyncio.Semaphore(_SCAN_CONCURRENCY)
+        todo = pbarscan.symbols()
+        # The first alone, so a lapsed access token is refreshed once rather
+        # than by every fetch at the same time.
+        first = await _scan_one(todo[0], source, plan, shift, sem)
+        rest = await asyncio.gather(*(_scan_one(s, source, plan, shift, sem) for s in todo[1:]))
+        scanned = [first, *rest]
+
+        items = [r for s in scanned if s["ok"] for r in s.pop("items")]
+        items.sort(key=lambda r: (r["chance"] is None, -(r["chance"] or 0), abs(r["left_pct"])))
+        good = [s for s in scanned if s["ok"]]
+        notes = []
+        if not good:
+            notes.append("No stock's 5-minute history loaded, so there is nothing to scan.")
+        elif len(good) < len(scanned):
+            notes.append(f"{len(scanned) - len(good)} of {len(scanned)} stocks did not load; "
+                         "they are listed with the reason.")
+        payload = {
+            "available": bool(good),
+            "reason": None if good else (scanned[0].get("reason") or "no stock loaded"),
+            "provider": provider.name,
+            "synthetic": any(s.get("synthetic") for s in good),
+            "scanned_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "lists_as_of": pbarscan.LISTS_AS_OF,
+            "groups": {k: {"label": g["label"], "source": g["source"], "symbols": [s for s, _ in g["members"]]}
+                       for k, g in pbarscan.GROUPS.items()},
+            "symbols": scanned,
+            "items": items,
+            "rules": [*pbars.RULES, pbarscan.RULE],
+            "notes": notes,
+            "params": asdict(pbars.PBarParams()),
+        }
+        _scan_cache["all"] = (time.monotonic(), payload)
+        return {**payload, "age_seconds": 0.0}
 
 
 # ---------------------------------------------------------------------

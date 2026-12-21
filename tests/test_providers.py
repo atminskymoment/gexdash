@@ -256,6 +256,68 @@ def test_wrong_security_is_refused_by_the_plausibility_band():
     SchwabProvider._assert_plausible(instruments.get("ES"), 7791.5, "chain")
 
 
+def _quotes_provider(payload):
+    """A SchwabProvider whose /quotes returns ``payload``."""
+    p = SchwabProvider.__new__(SchwabProvider)
+    p._get = lambda path, params: payload
+    return p
+
+
+#: The shape of Schwab's live answer to ``symbols=/ES,/NQ`` (2026-12-20):
+#: keyed by the active contract, not by the root that was asked for.
+_FUTURES_QUOTES = {
+    "/ESH27": {"assetMainType": "FUTURE", "symbol": "/ESH27",
+               "quote": {"lastPrice": 7382.75, "openPrice": 7376.0, "highPrice": 7386.25,
+                         "lowPrice": 7371.25, "tradeTime": 1797813800233}},
+    "/NQH27": {"assetMainType": "FUTURE", "symbol": "/NQH27",
+               "quote": {"lastPrice": 28162.75, "tradeTime": 1797813801112}},
+}
+
+
+def test_futures_quotes_answered_under_the_active_contract_are_found():
+    p = _quotes_provider(_FUTURES_QUOTES)
+    assert p.get_spot(instruments.get("ES")) == 7382.75
+    assert p.get_spot(instruments.get("NQ")) == 28162.75
+    quotes = p.get_quotes(["/ES", "/NQ"])
+    assert set(quotes) == {"/ES", "/NQ"}, "keyed as asked, not as answered"
+    assert quotes["/ES"]["last"] == 7382.75 and quotes["/ES"]["high"] == 7386.25
+
+
+def test_the_contract_fallback_never_matches_another_security():
+    from gexdash.providers.base import ProviderError
+    from gexdash.providers.schwab import _quote_node
+
+    # Bare ES is Eversource Energy: an answer for it must not stand in for /ES.
+    eversource = {"ES": {"assetMainType": "EQUITY", "quote": {"lastPrice": 69.85}}}
+    with pytest.raises(ProviderError, match="no quote returned for /ES"):
+        _quotes_provider(eversource).get_spot(instruments.get("ES"))
+    # Only root + month code + year: not another root that starts the same way.
+    assert _quote_node({"/ESGH27": {"quote": {}}}, "/ES") is None
+    assert _quote_node({"/ESH27": {"quote": {}}}, "/NQ") is None
+    assert _quote_node({"/ESH27": {"quote": {}}}, "ES") is None
+    # An exact key still wins.
+    exact = {"/ES": {"quote": {"lastPrice": 1.0}}, "/ESH27": {"quote": {"lastPrice": 2.0}}}
+    assert _quote_node(exact, "/ES")["quote"]["lastPrice"] == 1.0
+
+
+def test_a_refused_futures_chain_says_why():
+    """Schwab's /chains answers /ES, /NQ and their dated contracts with a bare
+    400 "Check Param Values" (2026-12-20). The dashboard should say what that
+    means rather than pass the 400 through."""
+    from gexdash.providers.base import ProviderError
+
+    def refuse(path, params):
+        raise ProviderError('GET /chains failed [400]: {"errors":[{"detail":"Check Param Values"}]}')
+
+    p = SchwabProvider.__new__(SchwabProvider)
+    p._get = refuse
+    with pytest.raises(ProviderError, match="does not serve options on futures.*SPX or SPY for ES"):
+        p.get_chain(instruments.get("ES"), max_dte=5)
+    # An index chain's 400 is passed through as it came.
+    with pytest.raises(ProviderError, match=r"\[400\]"):
+        p.get_chain(instruments.get("SPX"), max_dte=5)
+
+
 @pytest.mark.parametrize("key,spot", [
     ("SPX", 7753.11), ("SPY", 773.0), ("NDX", 29621.8), ("QQQ", 721.05),
 ])

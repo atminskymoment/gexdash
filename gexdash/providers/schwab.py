@@ -31,7 +31,10 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import sys
+import tempfile
+import threading
 import time
 import webbrowser
 from datetime import date, datetime, timezone
@@ -95,6 +98,39 @@ def _clean(value, default=None):
     return f
 
 
+#: CME contract months, January to December.
+_MONTH_CODES = "FGHJKMNQUVXZ"
+
+
+def _quote_node(data: dict, symbol: str) -> dict | None:
+    """The ``/quotes`` entry for ``symbol``, or None.
+
+    Schwab answers a futures root under its active contract, not under the
+    key that was asked for: ``/ES`` comes back as ``/ESH27`` (checked live on
+    2026-12-20, with ``/NQ`` as ``/NQH27``). So a root falls back to the one
+    entry spelled root + month code + year. Nothing looser: a loose match can
+    return another security (bare ``ES`` is Eversource Energy).
+    """
+    node = data.get(symbol)
+    if isinstance(node, dict):
+        return node
+    if symbol.startswith("/"):
+        dated = re.compile(re.escape(symbol) + f"[{_MONTH_CODES}]\\d{{1,2}}")
+        for key, node in data.items():
+            if isinstance(node, dict) and dated.fullmatch(key):
+                return node
+    return None
+
+
+#: What a futures chain request gets. thinkorswim trades options on futures;
+#: the market-data API does not serve them.
+_FUTURES_CHAIN_REFUSED = (
+    "Schwab's API does not serve options on futures: it refuses the {symbol} chain (400). "
+    "The quote and the price charts work. For exposure use the cash index or the ETF: "
+    "SPX or SPY for ES, NDX or QQQ for NQ."
+)
+
+
 class SchwabAuth:
     """OAuth2 token lifecycle with on-disk persistence."""
 
@@ -110,6 +146,10 @@ class SchwabAuth:
         self.callback_url = callback_url or os.environ.get("SCHWAB_CALLBACK_URL", "https://127.0.0.1:8182")
         self.token_path = Path(token_path) if token_path else default_token_path()
         self._token: dict | None = None
+        #: One refresh at a time. The server fetches from worker threads (the
+        #: P-Bars scan six at once), and when the access token lapses each
+        #: would refresh and write the file together; see :meth:`_save`.
+        self._refresh_lock = threading.Lock()
 
     # ------------------------------------------------------------------
 
@@ -154,8 +194,19 @@ class SchwabAuth:
             token["refresh_issued_at"] + self.REFRESH_TOKEN_LIFETIME_DAYS * 86400
         )
 
+        # Written whole or not at all: to a private temporary file, then
+        # renamed over the old one. Two threads writing the file in place at
+        # once left one token with the end of the other after it (2026-12-20),
+        # which reads as "not logged in" on the next start.
         self.token_path.parent.mkdir(parents=True, exist_ok=True)
-        self.token_path.write_text(json.dumps(token, indent=2))
+        fd, tmp = tempfile.mkstemp(prefix=".schwab_token.", dir=self.token_path.parent)
+        try:
+            with os.fdopen(fd, "w") as fh:      # mkstemp creates it 0600
+                fh.write(json.dumps(token, indent=2))
+            os.replace(tmp, self.token_path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
         self.token_path.chmod(0o600)
 
         # Under sudo (the privileged-port login path) this file would be
@@ -336,7 +387,11 @@ class SchwabAuth:
             )
 
         if time.time() >= token.get("expires_at", 0):
-            token = self.refresh()
+            with self._refresh_lock:
+                # Another thread may have refreshed while this one waited.
+                token = self._load()
+                if time.time() >= token.get("expires_at", 0):
+                    token = self.refresh()
         return token["access_token"]
 
 
@@ -355,7 +410,6 @@ class SchwabProvider:
     def __init__(self, auth: SchwabAuth | None = None, timeout: float = 30.0) -> None:
         self.auth = auth or SchwabAuth()
         self._client = httpx.Client(timeout=timeout)
-        self._warned_futures: set[str] = set()
 
     def _get(self, path: str, params: dict) -> dict:
         """GET a market-data path with the bearer token, as parsed JSON.
@@ -388,7 +442,7 @@ class SchwabProvider:
         back, or when the price falls outside the instrument's plausible band.
         """
         data = self._get("/quotes", {"symbols": instrument.quote_symbol})
-        node = data.get(instrument.quote_symbol)
+        node = _quote_node(data, instrument.quote_symbol)
         if not node:
             raise ProviderError(f"no quote returned for {instrument.quote_symbol}")
         quote = node.get("quote", {})
@@ -402,11 +456,12 @@ class SchwabProvider:
     def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
         """Last, open, high and low for a batch of symbols in one /quotes call.
 
-        Keyed as asked. A symbol Schwab does not carry, or one with no usable
-        last price, is left out rather than raised: callers fall back per
-        symbol. ``time`` is the last trade's time (UTC, ISO), else the
-        quote's. Note Schwab's ``closePrice`` is not returned: after the
-        session it is that day's close, not the previous one.
+        Keyed as asked, a futures root included (Schwab answers ``/ES`` as
+        ``/ESH27``; see :func:`_quote_node`). A symbol Schwab does not carry,
+        or one with no usable last price, is left out rather than raised:
+        callers fall back per symbol. ``time`` is the last trade's time (UTC,
+        ISO), else the quote's. Note Schwab's ``closePrice`` is not returned:
+        after the session it is that day's close, not the previous one.
 
         Checked on 2026-11-28: the VIX family (``$VIX``, ``$VIX1D``,
         ``$VIX9D``, ``$VIX3M``, ``$VIX6M``, ``$VIX1Y``, ``$VIXMO``) resolves.
@@ -415,8 +470,8 @@ class SchwabProvider:
         data = self._get("/quotes", {"symbols": ",".join(symbols)})
         out: dict[str, dict] = {}
         for symbol in symbols:
-            node = data.get(symbol)
-            if not isinstance(node, dict):
+            node = _quote_node(data, symbol)
+            if node is None:
                 continue
             quote = node.get("quote", {})
             last = _clean(quote.get("lastPrice")) or _clean(quote.get("mark"))
@@ -441,29 +496,23 @@ class SchwabProvider:
         applies the exact window later. Oversized responses are split by date
         and merged (:meth:`_fetch_chain_span`) rather than truncated by
         strike. Spot is the chain's own underlying price, checked against the
-        plausible band, and OI is dated to the previous session. Futures
-        roots are attempted but unverified; a warning is logged once each.
-        """
-        if instrument.is_future and instrument.key not in self._warned_futures:
-            # Logged once per instrument per process, not printed per call.
-            # A cache miss or a failed futures fetch (which CachedProvider
-            # catches and retries next request) would otherwise repeat this
-            # on every tick of an SSE stream.
-            self._warned_futures.add(instrument.key)
-            log.warning(
-                "Requesting a futures chain (%s) from Schwab. This path is UNVERIFIED: "
-                "Schwab's chains endpoint documents equity and index options, and %s is a "
-                "continuous-contract alias rather than a dated contract. If this fails, use a "
-                "dated root or a CME-carrying provider.",
-                instrument.key,
-                instrument.chain_symbol,
-            )
+        plausible band, and OI is dated to the previous session.
 
+        Futures are refused: Schwab answers ``/ES`` and ``/NQ``, and their
+        dated contracts, with a 400 (checked 2026-12-20), though their quotes
+        and price history work. That 400 is reported as such rather than as
+        Schwab's bare "Check Param Values".
+        """
         today = exchange_today()
         span_days = int(max_dte) + 1 if max_dte is not None else 400
-        data = self._fetch_chain_span(
-            instrument, today, date.fromordinal(today.toordinal() + span_days)
-        )
+        try:
+            data = self._fetch_chain_span(
+                instrument, today, date.fromordinal(today.toordinal() + span_days)
+            )
+        except ProviderError as exc:
+            if instrument.is_future and "[400]" in str(exc):
+                raise ProviderError(_FUTURES_CHAIN_REFUSED.format(symbol=instrument.chain_symbol)) from exc
+            raise
         if data.get("status") == "FAILED":
             raise ProviderError(f"chain request failed for {instrument.chain_symbol}: {data}")
 

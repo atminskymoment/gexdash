@@ -90,14 +90,14 @@ OI surface is usable; a 502 is not.
 
 ## Frontend
 
-No framework, no build step, no CDN — one HTML file, one CSS file, twelve JS
+No framework, no build step, no CDN — one HTML file, one CSS file, thirteen JS
 files, and hand-rolled SVG charts. `tz.js` (the display zone),
 `hours.js` (when the page refreshes by itself), `ui.js` (the
 app shell), `astro.js` (the Moon/Sun layer), `draw.js` (the drawing tools),
 `technicals.js` (the Chart view), `studies.js` (user studies on it),
 `pbars.js` (its P-Bars pane), `playbook.js` (the Playbook card),
-`vix.js` (the VIX view) and `gammahist.js` (the Gamma History view, which uses
-`vix.js`'s axis and tooltip helpers) load before `app.js` and only define functions;
+`vix.js` (the VIX view), `gammahist.js` (the Gamma History view, which uses
+`vix.js`'s axis and tooltip helpers) and `pbarscan.js` (the P-Bars view) load before `app.js` and only define functions;
 `app.js` owns startup. Every top-level name in them is prefixed `tz`, `mkt`/`MKT_`,
 `ui`/`UI_`, `astro`/`ASTRO_`, `draw`/`DRAW_`, `tech`/`TECH_`, `stud`/`STUD_`,
 `pbar`/`PBAR_`, `play`/`PLAY_`, `vix`/`VIX_` or `gh`/`GH_`, because

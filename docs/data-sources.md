@@ -42,6 +42,13 @@ resolves to another security (bare `ES` is Eversource Energy) would otherwise
 chart perfectly plausibly. A series that passes is served with
 `meta.unverified` set, and the UI shows that note.
 
+Quotes for `/ES` and `/NQ` work too (checked live on 2026-12-20, with the
+futures market open): real time, about two seconds behind, but keyed by the
+active contract, so a request for `/ES` comes back as `/ESH27`. gexdash maps
+a root back to the one entry spelled root + month code + year, and nothing
+looser. Their option chains do not: `/chains` answers `400` for `/ES`, `/NQ`
+and the dated contracts alike, so there is no ES or NQ exposure on Schwab.
+
 Checked against the live endpoint on 2026-11-23. `/ES` and `/NQ` return about
 ten years of daily bars and twenty of weekly, with no missing sessions. The
 series is the **front month, not back-adjusted**. It rolls on the Monday of

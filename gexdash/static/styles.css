@@ -1086,6 +1086,35 @@ body[data-view="gamma"] .search, body[data-view="gamma"] #badge-synthetic { visi
 .gh-foot { display: flex; gap: 8px; }
 .gh-import { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 
+/* ---- P-Bars view: the open p-bars of many stocks, in one table ---------- */
+/* The synthetic-data badge stays: these bars come from the same provider. */
+body[data-view="pbars"] .exposure-only { display: none !important; }
+body[data-view="pbars"] .search { visibility: hidden; }
+.pbarsview { padding: 16px 20px; }
+.ps-controls { gap: 10px; }
+.ps-k { font-size: 11px; color: var(--text-muted); margin-left: 4px; }
+.ps-table { overflow-x: auto; }
+.ps-table .nodata { min-height: 220px; }
+.ps-table .nodata.compact { min-height: 0; }
+.ps-table table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ps-table th {
+  text-align: left; padding: 6px 8px; font-size: 10.5px; font-weight: 600; color: var(--text-muted);
+  border-bottom: 1px solid var(--edge); white-space: nowrap; position: sticky; top: 0; background: var(--surface-1);
+}
+.ps-table td { padding: 5px 8px; border-bottom: 1px solid var(--gridline); white-space: nowrap; }
+.ps-table .num { text-align: right; }
+.ps-table tr.ps-likely td { background: var(--tone-success-bg); }
+.ps-table tr.ps-likely td.ps-main { color: var(--tone-success-fg); font-weight: 700; }
+.ps-table tr:hover td { background: var(--glow); }
+.ps-flag { width: 1%; }
+.ps-flag .badge { height: 18px; font-size: 10.5px; }
+.ps-sym {
+  border: 0; background: none; padding: 0; font: inherit; font-weight: 650; color: var(--text-primary); cursor: pointer;
+}
+.ps-sym:hover { text-decoration: underline; }
+.ps-name { margin-left: 6px; font-size: 11px; }
+.ps-err { color: var(--tone-danger-fg); }
+
 /* The index chart. */
 .vix-ix-legend { min-height: 58px; font-size: 11.5px; line-height: 1.55; font-variant-numeric: tabular-nums; }
 .vix-ix-legend .badge { height: 18px; font-size: 10.5px; }

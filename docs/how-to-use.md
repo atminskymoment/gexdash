@@ -56,6 +56,20 @@ the top bar carries a **Synthetic data** badge and every chart says so too.
 To use a different address or port, set `GEXDASH_HOST` or `GEXDASH_PORT`
 (see [`.env.example`](../.env.example)).
 
+**In Docker instead**, with Postgres keeping everything gexdash stores: install
+Docker Desktop, then in the `gexdash` folder run
+
+```bash
+docker compose up -d --build
+```
+
+and open the same address. It reads your `.env` and uses the Schwab login in
+`~/.gexdash`, so one made either way works for both. On its first start it
+copies in the chains, p-bars and studies a local install saved, once. Stop a
+local `gexdash` first: both want port 8420. `docker compose down` stops it; the
+data stays. More in the README's
+[Storage and Docker](../README.md#storage-and-docker).
+
 ## 2. Connect Schwab for live data
 
 Schwab's API is free with a brokerage account and carries the same data as
@@ -371,7 +385,7 @@ What to keep in mind:
   arithmetic says the reverse, and the card says so beside the number.
 - Charm needs the previous trading day's chain. While it runs, gexdash saves SPX,
   SPY, NDX and QQQ soon after the open and again at 15:20 ET, about 3 MB a day in
-  `~/.gexdash/chains.db`, and the card says when. It cannot save while it is closed
+  `~/.gexdash/chains.db` (or in Postgres, under Docker), and the card says when. It cannot save while it is closed
   or the computer is asleep. Without a saved chain charm is left unjudged and the
   verdict stops at *bullish*. `GEXDASH_SAVE_CHAINS` in `.env` changes the list, and
   `off` stops it.
@@ -595,8 +609,14 @@ Click a ticker to open it on the Chart view with the P-Bars pane on.
 *reached* means price has already been there.
 
 A stock whose prices only jump between quotes (thin extended hours) gets no
-chance; it is named under the table and its rows are listed last. A stock that
-fails to load is named with the reason.
+chance; it is named under the table and its rows are listed last. Stocks that
+fail to load are named under the table, grouped by the reason. If the reason
+is the Schwab login, the scan stops there rather than asking for each stock.
+
+Every p-bar the view finds is kept. When a stock fails to load, the p-bars it
+had open the last time it did are listed in its place, dimmed and tagged
+*stored, as of* that time. Their price and chances are from then, so they are
+never highlighted. The whole stored record is at `/api/pbars/history`.
 
 > The chance is distance, volatility and time only. A high one means the target
 > is near for how much that stock moves, not that the wick pulls price there.

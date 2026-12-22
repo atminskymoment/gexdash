@@ -134,6 +134,9 @@ _FUTURES_CHAIN_REFUSED = (
 class SchwabAuth:
     """OAuth2 token lifecycle with on-disk persistence."""
 
+    #: Seconds a failed refresh is answered from memory; see ``_refresh_failed``.
+    REFRESH_FAILURE_HOLD = 60.0
+
     def __init__(
         self,
         app_key: str | None = None,
@@ -150,6 +153,11 @@ class SchwabAuth:
         #: P-Bars scan six at once), and when the access token lapses each
         #: would refresh and write the file together; see :meth:`_save`.
         self._refresh_lock = threading.Lock()
+        #: (monotonic time, refresh token, error) of the last refresh that
+        #: failed. For :data:`REFRESH_FAILURE_HOLD` seconds the same error is
+        #: given again without asking Schwab: otherwise every thread that
+        #: waited on the lock repeats the refused request in turn.
+        self._refresh_failed: tuple[float, str | None, ProviderError] | None = None
 
     # ------------------------------------------------------------------
 
@@ -215,6 +223,7 @@ class SchwabAuth:
         restore_sudo_ownership(self.token_path, self.token_path.parent)
 
         self._token = token
+        self._refresh_failed = None
 
     def status(self) -> dict:
         """Authentication state, safe to print. No secret material."""
@@ -336,15 +345,18 @@ class SchwabAuth:
         if not token or "refresh_token" not in token:
             raise NotAuthenticated("no refresh token on disk; run `python -m gexdash.providers.schwab login`")
 
-        resp = httpx.post(
-            TOKEN_URL,
-            headers={
-                "Authorization": self._basic_header(),
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            data={"grant_type": "refresh_token", "refresh_token": token["refresh_token"]},
-            timeout=30,
-        )
+        try:
+            resp = httpx.post(
+                TOKEN_URL,
+                headers={
+                    "Authorization": self._basic_header(),
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                data={"grant_type": "refresh_token", "refresh_token": token["refresh_token"]},
+                timeout=30,
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"token refresh failed: {type(exc).__name__}: {exc}") from exc
         if resp.status_code != 200:
             age = ""
             issued = (token or {}).get("refresh_issued_at")
@@ -387,12 +399,39 @@ class SchwabAuth:
             )
 
         if time.time() >= token.get("expires_at", 0):
-            with self._refresh_lock:
-                # Another thread may have refreshed while this one waited.
-                token = self._load()
-                if time.time() >= token.get("expires_at", 0):
-                    token = self.refresh()
+            token = self._refresh_once(lambda t: time.time() >= t.get("expires_at", 0))
         return token["access_token"]
+
+    def refresh_rejected(self, rejected: str) -> str:
+        """A new access token after Schwab answered 401 to ``rejected``.
+
+        Refreshed once however many threads were turned away with the same
+        token: the ones that waited get the token the first one fetched.
+        """
+        return self._refresh_once(lambda t: t.get("access_token") == rejected)["access_token"]
+
+    def _refresh_once(self, still_needed) -> dict:
+        """Refresh under the lock if ``still_needed(token)`` is still true
+        once it is held, and return the token.
+
+        A refresh that failed in the last :data:`REFRESH_FAILURE_HOLD`
+        seconds, with the same refresh token, fails again without a request.
+        """
+        with self._refresh_lock:
+            token = self._load()
+            if not token:
+                raise NotAuthenticated("not logged in; run `python -m gexdash.providers.schwab login`")
+            if not still_needed(token):
+                return token                 # another thread refreshed while this one waited
+            failed = self._refresh_failed
+            if (failed is not None and failed[1] == token.get("refresh_token")
+                    and time.monotonic() - failed[0] < self.REFRESH_FAILURE_HOLD):
+                raise type(failed[2])(str(failed[2]))
+            try:
+                return self.refresh()
+            except ProviderError as exc:
+                self._refresh_failed = (time.monotonic(), token.get("refresh_token"), exc)
+                raise
 
 
 class SchwabProvider:
@@ -414,24 +453,33 @@ class SchwabProvider:
     def _get(self, path: str, params: dict) -> dict:
         """GET a market-data path with the bearer token, as parsed JSON.
 
-        A 401 refreshes the token and retries once; any other non-200 raises
-        :class:`ProviderError` with the start of the response body.
+        A 401 refreshes the token (once across threads, see
+        :meth:`SchwabAuth.refresh_rejected`) and retries once. Any other
+        non-200, a network error or a body that is not JSON raises
+        :class:`ProviderError`; a login problem raises
+        :class:`NotAuthenticated`, a subclass of it.
         """
-        resp = self._client.get(
-            f"{BASE_URL}{path}",
-            params=params,
-            headers={"Authorization": f"Bearer {self.auth.access_token()}"},
-        )
-        if resp.status_code == 401:
-            self.auth.refresh()
+        try:
+            token = self.auth.access_token()
             resp = self._client.get(
-                f"{BASE_URL}{path}",
-                params=params,
-                headers={"Authorization": f"Bearer {self.auth.access_token()}"},
+                f"{BASE_URL}{path}", params=params, headers={"Authorization": f"Bearer {token}"},
             )
+            if resp.status_code == 401:
+                token = self.auth.refresh_rejected(token)
+                resp = self._client.get(
+                    f"{BASE_URL}{path}", params=params, headers={"Authorization": f"Bearer {token}"},
+                )
+        except httpx.HTTPError as exc:
+            # A timeout or a dropped connection is a provider failure like any
+            # other: callers catch ProviderError, and an httpx error escaping
+            # them failed whole requests with a 500.
+            raise ProviderError(f"GET {path} failed: {type(exc).__name__}: {exc}") from exc
         if resp.status_code != 200:
             raise ProviderError(f"GET {path} failed [{resp.status_code}]: {resp.text[:400]}")
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise ProviderError(f"GET {path} returned something that is not JSON: {resp.text[:200]!r}") from exc
 
     # ------------------------------------------------------------------
 
@@ -640,6 +688,8 @@ class SchwabProvider:
 
         try:
             data = self._get("/pricehistory", params)
+        except NotAuthenticated:
+            raise                       # callers stop asking: no other symbol will load either
         except ProviderError as exc:
             raise PriceHistoryUnavailable(str(exc)) from None
 

@@ -100,6 +100,24 @@ def test_settings_report_never_prints_a_secret(monkeypatch):
     assert "schwab" in flat                   # non-secrets are shown
 
 
+def test_the_database_url_is_shown_without_its_password(monkeypatch):
+    monkeypatch.setenv("GEXDASH_DATABASE_URL", "postgresql://gexdash:hunter2pw@db:5432/gexdash")
+    (row,) = [r for r in settings_report() if r[0] == "GEXDASH_DATABASE_URL"]
+    assert row[1] == "postgresql://gexdash:***@db:5432/gexdash"
+
+
+@pytest.mark.parametrize("url, shown", [
+    ("postgresql://u:p%40ss@h/db", "postgresql://u:***@h/db"),
+    ("postgresql://u:pw@h:5433/db?sslmode=require", "postgresql://u:***@h:5433/db?sslmode=require"),
+    ("postgresql://u@h/db", "postgresql://u@h/db"),
+    ("postgresql:///db", "postgresql:///db"),
+    (None, None),
+])
+def test_redact_hides_only_the_password(url, shown):
+    from gexdash.db import redact
+    assert redact(url) == shown
+
+
 def test_report_covers_every_known_key():
     assert {k for k, _, _ in settings_report()} == KNOWN_KEYS
 

@@ -71,8 +71,8 @@ function mktJustOpened(opens) {
 function mktRefreshOnOpen() {
   if (document.hidden) return;
   if (state.view === "terminal" && state.stream) { loadBars(); loadBreadth(); }
-  if (state.view === "chart") loadTechnicals();
-  if (state.view === "vix") loadVix();
+  if (state.view === "chart") loadTechnicals({ background: true });
+  if (state.view === "vix") loadVix({ background: true });
   if (state.view === "pbars" && !ps.loading) loadPbarScan();
   loadPlaybook(state.view);
 }

@@ -63,7 +63,9 @@ function psSort(rows, by) {
 }
 
 /** Whether a row is highlighted: its chance by `by` is at least `min`. */
-const psLikely = (row, by, min) => Number.isFinite(row[by]) && row[by] >= min;
+/** At or above the threshold. Never a stale row (a stock that did not load
+ *  this time, listed from storage): its chance is from when it was stored. */
+const psLikely = (row, by, min) => !row.stale && Number.isFinite(row[by]) && row[by] >= min;
 
 /** A chance as text: "<2%" for the ones too small to tell apart. */
 const psChance = (v) => (Number.isFinite(v) ? pbarChance(v) : "—");
@@ -197,8 +199,9 @@ function psTableMarkup(rows, by, min) {
   const th = head.map((h, n) => `<th${n >= 3 && n !== 6 && n !== 11 ? ' class="num"' : ""}>${esc(h)}</th>`).join("");
   const body = rows.map((r) => {
     const likely = psLikely(r, by, min);
-    const tag = r.forming ? "confirming" : r.went_opposite ? "went opposite first" : "";
-    return `<tr class="${likely ? "ps-likely" : ""}">` +
+    const tag = r.stale ? `stored, as of ${techStamp(r.as_of, "5m")}`
+      : r.forming ? "confirming" : r.went_opposite ? "went opposite first" : "";
+    return `<tr class="${likely ? "ps-likely" : r.stale ? "ps-stale" : ""}">` +
       `<td class="ps-flag">${likely ? `<span class="badge tone-success">≥ ${min}%</span>` : ""}</td>` +
       `<td><button type="button" class="ps-sym" data-sym="${esc(r.symbol)}" title="Open ${esc(r.symbol)} on the Chart view">${esc(r.symbol)}</button>` +
       `<span class="muted ps-name">${esc(psName(r.symbol))}</span></td>` +
@@ -223,7 +226,8 @@ function renderPbarScan() {
   psTabs();
   const d = ps.data, host = $("ps-table");
   if (!d || (!d.available && ps.loading)) {
-    host.innerHTML = `<div class="nodata">Scanning ${d?.symbols?.length || 47} stocks' 5-minute bars…</div>`;
+    const n = d?.symbols?.length;
+    host.innerHTML = `<div class="nodata">Scanning ${n ? `${n} stocks'` : "the stocks'"} 5-minute bars…</div>`;
     $("ps-chips").innerHTML = $("ps-notes").innerHTML = "";
     return;
   }
@@ -245,7 +249,7 @@ function renderPbarScan() {
     chip("Highlighted", `${likely.length}`, `≥ ${ps.min}% ${phrase}`),
     chip("Open p-bars", `${all.length}`, `in ${new Set(all.map((r) => r.symbol)).size} stocks`),
     chip("Scanned", `${members.length - failed.length} of ${members.length}`, failed.length ? "stocks loaded" : "stocks"),
-    chip("As of", esc(psWhen(d)), ps.loading ? "rescanning…" : ""),
+    chip("As of", esc(psWhen(d)), ps.loading ? "rescanning…" : failed.length === members.length ? "stored p-bars only" : ""),
   ].join("");
 
   host.innerHTML = rows.length ? psTableMarkup(rows, ps.by, ps.min)
@@ -257,7 +261,7 @@ function renderPbarScan() {
   $("ps-notes").innerHTML = [
     d.error ? `<div class="ps-err">Rescan failed, showing the last one: ${esc(d.error)}</div>` : "",
     ...(d.notes || []).map((n) => `<div>${esc(n)}</div>`),
-    failed.length ? `<div>Not loaded: ${failed.map((s) => `${esc(s.symbol)} (${esc(s.reason)})`).join("; ")}.</div>` : "",
+    ...psNotLoaded(failed).map(([reason, syms]) => `<div>Not loaded: ${esc(syms.join(", "))}: ${esc(reason)}</div>`),
     jumpy.length ? `<div>No chance for ${jumpy.map(esc).join(", ")}: their 5-minute prices jump about between quotes ` +
       "more than they travel, so any chance would be noise. Their open p-bars are listed last.</div>" : "",
     `<div>${esc(rule("pbar_scan"))}</div>`,
@@ -266,8 +270,19 @@ function renderPbarScan() {
   ].join("");
 }
 
-/** When the scan's bars end: the newest last bar across the stocks. */
+/** The stocks that did not load, grouped by reason, most first: a lapsed
+ *  login is one line, not one per stock. [[reason, [symbol…]], …] */
+function psNotLoaded(failed) {
+  const by = new Map();
+  for (const s of failed) by.set(s.reason, [...(by.get(s.reason) || []), s.symbol]);
+  return [...by].sort((a, b) => b[1].length - a[1].length);
+}
+
+/** When the scan's bars end: the newest last bar across the stocks, else
+ *  the newest stored p-bar shown in their place. */
 function psWhen(d) {
   const last = d.symbols.filter((s) => s.ok).map((s) => s.last_bar).sort().pop();
-  return last ? techStamp(last, "5m") : "—";
+  if (last) return techStamp(last, "5m");
+  const stored = d.symbols.map((s) => s.stale_as_of).filter(Boolean).sort().pop();
+  return stored ? techStamp(stored, "5m") : "—";
 }

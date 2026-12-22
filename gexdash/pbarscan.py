@@ -16,7 +16,7 @@ that has left the Nasdaq-100 top 25 stays scanned until this list is edited.
 
 from __future__ import annotations
 
-__all__ = ["GROUPS", "LISTS_AS_OF", "RULE", "groups_of", "names", "rows", "symbols"]
+__all__ = ["GROUPS", "LISTS_AS_OF", "RULE", "groups_of", "names", "rows", "stale_rows", "symbols"]
 
 #: The day the two stock lists below were read.
 LISTS_AS_OF = "2026-12-18"
@@ -112,5 +112,27 @@ def rows(symbol: str, block: dict) -> list[dict]:
             "chance_4h": p["chance_4h"], "chance_4h_start": p["chance_4h_start"],
             "opp": p["opp"], "opp_chance_4h": p["opp_chance_4h"],
             "went_opposite": p["opp_time"] is not None,
+        })
+    return out
+
+
+def stale_rows(symbol: str, stored: list[dict]) -> list[dict]:
+    """Stored open p-bars (``store.pbar_history``) as rows, for a stock whose
+    bars did not load this time. ``price``, ``left`` and the chances are as
+    they were at ``as_of``, when the p-bar was last seen; ``stale`` says so.
+    """
+    out = []
+    for p in stored:
+        price = p.get("price")
+        if not price:
+            continue
+        left = p["tip"] - price
+        out.append({
+            "symbol": symbol, "side": p["side"], "tip": p["tip"], "ref": p["ref"], "price": price,
+            "left": left, "left_pct": 100.0 * left / price, "move": p["move"], "time": p["time"],
+            "days": p["days"], "forming": False, "chance": p["chance"],
+            "chance_4h": p["chance_4h"], "chance_4h_start": p["chance_4h_start"],
+            "opp": p["opp"], "opp_chance_4h": p["opp_chance_4h"],
+            "went_opposite": p["opp_time"] is not None, "stale": True, "as_of": p["last_seen"],
         })
     return out

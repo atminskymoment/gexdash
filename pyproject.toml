@@ -23,7 +23,10 @@ dependencies = [
 # listener generates a self-signed certificate. The /connect page and `login`
 # do not.
 autologin = ["cryptography>=41"]
-dev = ["pytest>=8", "pytest-cov", "gexdash[autologin]"]
+# GEXDASH_DATABASE_URL: keep everything in Postgres (gexdash/db.py). The
+# Docker image installs it; without it gexdash uses SQLite and files.
+postgres = ["psycopg[binary]>=3.2", "psycopg-pool>=3.2"]
+dev = ["pytest>=8", "pytest-cov", "gexdash[autologin,postgres]"]
 
 [project.urls]
 Homepage = "https://github.com/atminskymoment/gexdash"

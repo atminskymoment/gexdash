@@ -104,6 +104,11 @@ const tech = {
   caps: null,              // from the server: intervals, their ranges, sessions
   loadedAt: 0,
   data: null,
+  // Ends the dim of the load the reader last asked for (uiBusy), or null.
+  busyDone: null,
+  // A timed refresh that failed while the last good chart stays drawn:
+  // { reason, at }, shown in the notes; null once a load succeeds.
+  refreshFailed: null,
   // Visible window as fractional indices into the bar arrays. null = fit all.
   zoom: null,
   // Last pointer position, so the crosshair survives a re-render.
@@ -508,8 +513,12 @@ function techIntervalCaps(key) {
  * it does not know falls back to 1D / 1Y, and a range it substituted replaces
  * ours. A refresh of the same series keeps the zoom. Draws only if the Chart
  * view is mounted.
+ *
+ * `background`: a timed refresh. The chart is not dimmed while it runs, and
+ * if it fails the chart on screen stays, with the failure in the notes. A
+ * load the reader asked for dims the chart only if it is slow (uiBusy).
  */
-async function loadTechnicals() {
+async function loadTechnicals({ background = false } = {}) {
   const seq = ++tech.seq;
   if (!stud.loaded) await stud.ready;
   const q = new URLSearchParams({ symbol: tech.symbol, range: tech.range, interval: tech.interval });
@@ -521,7 +530,9 @@ async function loadTechnicals() {
   if (tech.layers.pbars) q.set("pbars", "true");
   const studies = studEnabledIds();
   if (studies.length) q.set("studies", studies.join(","));
-  $("tech-chart").classList.add("stale");
+  const key = q.toString();
+  // A newer load of either kind finishes this one's dim (uiBusy).
+  if (!background) tech.busyDone = uiBusy($("tech-chart"));
   let body;
   try {
     const res = await fetch(`/api/technicals?${q}`);
@@ -532,8 +543,17 @@ async function loadTechnicals() {
   }
   // A slower, older request must not overwrite the symbol just clicked.
   if (seq !== tech.seq) return;
-  $("tech-chart").classList.remove("stale");
+  tech.busyDone?.();
+  tech.busyDone = null;
   tech.loadedAt = Date.now();
+
+  // A timed refresh that failed: keep drawing the series it was refreshing.
+  if (background && !body.available && tech.data?.available && tech.data.key === key) {
+    tech.refreshFailed = { reason: body.reason || "no reason given", at: Date.now() };
+    if (state.view === "chart") techNotes(tech.data);
+    return;
+  }
+  tech.refreshFailed = null;
 
   // A remembered interval the server no longer knows: fall back once.
   if (!body.available && /unknown (interval|range)/.test(body.reason || "") && tech.interval !== "1D") {
@@ -560,7 +580,7 @@ async function loadTechnicals() {
   const same = prev && prev.available && body.available && prev.symbol === body.symbol &&
     prev.range === body.range && prev.interval === body.interval && prev.session === body.session &&
     prev.adjusted === body.adjusted;
-  tech.data = { ...body, symbol: body.symbol || tech.symbol };
+  tech.data = { ...body, symbol: body.symbol || tech.symbol, key, fetchedAt: Date.now() };
   if (!same) { tech.zoom = null; tech.yRange = null; }
   else if (!tech.drag && tech.geom) tech.zoom = techFollow(tech.zoom, tech.geom.hi, prev.close.length, body.close.length);
   if (state.view === "chart" && play.wanted.chart !== tech.symbol) loadPlaybook("chart");
@@ -576,7 +596,7 @@ function startTechTimer() {
   tech.timer = setInterval(() => {
     if (state.view !== "chart" || document.hidden || mktPaused()) return;
     if (!techIsIntraday(tech.interval) && Date.now() - tech.loadedAt < TECH_DAILY_RELOAD_MS) return;
-    loadTechnicals();
+    loadTechnicals({ background: true });
   }, TECH_TICK_MS);
 }
 
@@ -1375,6 +1395,12 @@ function techIntervalMinutes(key) {
  *  and, when zoomed, how to pan and reset. */
 function techNotes(d) {
   const bits = [];
+  const failed = tech.refreshFailed;
+  if (failed) {
+    const at = (ms) => { const t = new Date(ms); return `${tzStamp(t)} ${tzTag(t)}`; };
+    bits.push(`The refresh at ${at(failed.at)} failed (${failed.reason}); ` +
+      `this is the chart from ${at(d.fetchedAt)}.`);
+  }
   if (d.synthetic) bits.push("SYNTHETIC — NOT MARKET DATA.");
   bits.push(...(d.notes || []));
   bits.push(...pbarNotes(d));

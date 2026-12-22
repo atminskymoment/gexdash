@@ -20,6 +20,8 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `GET` | `/api/gamma/history` | Gamma History view: net dealer gamma per day, SPX or QQQ |
 | `POST` | `/api/gamma/import` | Replace a symbol's imported gamma history with a CSV |
 | `GET` | `/api/pbars/scan` | P-Bars view: every open p-bar of QQQ, SPY, the Nasdaq-100 top 25 and the Dow 30 |
+| `GET` | `/api/pbars/history` | Every stored p-bar and what became of it |
+| `GET` | `/api/health` | Whether the server and its database answer (503 if the database does not) |
 | `POST` | `/api/refresh` | Force a chain pull, bypassing the cache |
 | `GET` | `/api/meta` | Instruments, families, valid parameter values, session |
 | `GET` | `/api/symbol` | What a typed ticker resolves to: registered or generic specs, and whether exposure is available |
@@ -763,10 +765,58 @@ curl "http://127.0.0.1:8420/api/pbars/scan"
 
 `items` holds open p-bars only, highest `chance` (by day 10) first, with no
 chance last; the fields are the [`pbars` block](#the-pbars-block)'s.
-`went_opposite` is true once price has reached `opp`. A stock whose fetch fails
-is in `symbols` with `ok: false` and the reason; the rest still scan. A scan is
-kept for two minutes. With no stock loaded, or a provider without price
-history, it is `{"available": false, "reason": "…"}`, still with a 200.
+`went_opposite` is true once price has reached `opp`. A stock whose fetch fails,
+for any reason, is in `symbols` with `ok: false` and the reason; the rest still
+scan. If the reason is the Schwab login, the other stocks are not fetched:
+they would fail the same way, and each carries the same reason.
+
+Every p-bar a scan finds is stored ([`/api/pbars/history`](#get-apipbarshistory)).
+A stock that fails is listed with the p-bars it had open when last scanned, in
+the last 15 days: those rows carry `"stale": true` and `as_of` (when they were
+last seen), their `price`, `left` and chances are from then, and the stock's
+`symbols` entry has `stale_as_of`. The page dims them and never highlights them.
+
+A scan in which every stock loaded is kept for two minutes, one in which some
+failed for 20 seconds, and one in which none loaded not at all; logging in or
+out drops it. With nothing loaded and nothing stored, or a provider without
+price history, it is `{"available": false, "reason": "…"}`, still with a 200.
+
+## `GET /api/pbars/history`
+
+Every p-bar the P-Bars scan or a Chart view's P-Bars pane has found, newest
+bar first, as it was when last seen. Futures p-bars are stored only from
+unadjusted prices.
+
+| Parameter | Default | Notes |
+|---|---|---|
+| `symbol` | all | One ticker |
+| `status` | all | `open`, `closed`, `expired`, or `withdrawn`: no longer found on the latest bars, as when a feed revised a print |
+| `limit` | `200` | 1–5000 |
+
+```jsonc
+{"symbol": "QQQ", "status": null, "count": 1,
+ "items": [{"symbol": "QQQ", "session": "eth", "side": "down", "time": "2026-12-17T13:10:00",
+            "tip": 638.461, "ref": 650.92, "move": -12.459, "status": "open", "days": 2,
+            "end_time": null, "opp": 663.6, "opp_time": null, "chance": 22.4, "chance_4h": 0.6,
+            "opp_chance_4h": 0.5, "chance_4h_start": 3.1, "price": 674.01,
+            "first_seen": "2026-12-21T01:00:00+00:00", "last_seen": "2026-12-21T01:03:00+00:00"}]}
+```
+
+`session` is the bars it was found on: `eth` (stocks' extended hours) or
+`futures`. Times of bars are UTC without an offset, like the bars themselves;
+`first_seen` and `last_seen` are UTC with one.
+
+## `GET /api/health`
+
+```jsonc
+{"ok": true, "provider": "schwab",
+ "database": {"backend": "postgres", "url": "postgresql://gexdash:***@db:5432/gexdash", "ok": true,
+              "server_version": "17.7", "schema_version": 1, "chain_snapshots": 214, "pbars": 96}}
+```
+
+On SQLite, `database` is `{"backend": "sqlite", "ok": true, "path": "…/chains.db"}`.
+503, with the same body and `ok: false`, when the database does not answer.
+The Docker image's health check calls it.
 
 ## `GET /api/vix/term-structure`
 

@@ -138,8 +138,8 @@ def test_one_scan_serves_visits_and_a_rescan_needs_twenty_seconds(client, monkey
     assert client.get("/api/pbars/scan?refresh=true").json()["available"]
     assert ScanProvider.fetches == once
     # Older than the rescan floor: refresh fetches again (the bar cache aside).
-    when, payload = server._scan_cache["all"]
-    server._scan_cache["all"] = (when - server._SCAN_MIN_SECONDS - 1, payload)
+    when, payload, ttl = server._scan_cache["all"]
+    server._scan_cache["all"] = (when - server._SCAN_MIN_SECONDS - 1, payload, ttl)
     server._tech_cache.clear()
     client.get("/api/pbars/scan?refresh=true")
     assert ScanProvider.fetches == 2 * once
@@ -154,6 +154,184 @@ def test_nothing_to_scan_when_no_stock_loads(client, monkeypatch):
     monkeypatch.setattr(server, "_tech_bars", fails)
     d = client.get("/api/pbars/scan").json()
     assert d["available"] is False and d["reason"] == "not logged in" and d["items"] == []
+
+
+def test_a_stock_whose_fetch_raises_anything_is_a_row_not_a_failed_scan(client, monkeypatch):
+    from gexdash import server
+    real = server._tech_bars
+
+    async def flaky(inst, source, plan):
+        if inst.quote_symbol == "MSFT":
+            raise KeyError("candles")
+        return await real(inst, source, plan)
+
+    monkeypatch.setattr(server, "_tech_bars", flaky)
+    r = client.get("/api/pbars/scan")
+    assert r.status_code == 200
+    by = {s["symbol"]: s for s in r.json()["symbols"]}
+    assert not by["MSFT"]["ok"] and by["MSFT"]["reason"] == "KeyError: 'candles'"
+    assert by["AAPL"]["ok"]
+
+
+def test_a_scan_in_which_nothing_loaded_is_not_kept(client, monkeypatch):
+    from gexdash import server
+    calls = []
+
+    async def fails(inst, source, plan):
+        calls.append(inst.quote_symbol)
+        raise server._NoBars("feed down")
+
+    monkeypatch.setattr(server, "_tech_bars", fails)
+    client.get("/api/pbars/scan")
+    assert "all" not in server._scan_cache
+    client.get("/api/pbars/scan")
+    assert len(calls) == 2 * len(pbarscan.symbols()), "the next visit scans again"
+
+
+def test_a_scan_with_failures_is_kept_twenty_seconds_and_a_whole_one_two_minutes(client, monkeypatch):
+    from gexdash import server
+    client.get("/api/pbars/scan")                                   # SPCX fails
+    assert server._scan_cache["all"][2] == server._SCAN_MIN_SECONDS
+    server._scan_cache.clear()
+    server._tech_cache.clear()
+    monkeypatch.setattr(pbarscan, "symbols", lambda: [s for s in pbarscan.names() if s != "SPCX"])
+    client.get("/api/pbars/scan")
+    assert server._scan_cache["all"][2] == server._SCAN_TTL_SECONDS
+
+
+def test_logging_in_or_out_drops_the_kept_scan(client, monkeypatch):
+    from gexdash import server
+    client.get("/api/pbars/scan")
+    assert client.post("/api/auth/logout").json()["ok"]
+    assert "all" not in server._scan_cache
+
+    class Auth:                     # a login Schwab accepts
+        configured = True
+        callback_url = "https://127.0.0.1:8182"
+        redirect_candidates = lambda self: [self.callback_url]
+        exchange_code_value = lambda self, code, redirect_uri=None: {}
+        status = lambda self: {"access_expires_in_minutes": 29, "refresh_expires_in_days": 7}
+
+    client.get("/api/pbars/scan")
+    monkeypatch.setattr(server, "_schwab_auth", lambda: Auth())
+    assert client.post("/api/auth/exchange", json={"redirect_url": "https://127.0.0.1:8182/?code=abc"}).json()["ok"]
+    assert "all" not in server._scan_cache
+
+
+def test_a_login_failure_stops_the_scan_at_the_first_stock(client, monkeypatch):
+    from gexdash import server
+    calls = []
+
+    async def logged_out(inst, source, plan):
+        calls.append(inst.quote_symbol)
+        raise server._NoBars("refresh failed -- the 7-day refresh token has likely expired.", auth=True)
+
+    monkeypatch.setattr(server, "_tech_bars", logged_out)
+    d = client.get("/api/pbars/scan").json()
+    assert calls == [pbarscan.symbols()[0]]
+    assert len(d["symbols"]) == len(pbarscan.symbols())
+    assert all(not s["ok"] and "7-day" in s["reason"] and "auth" not in s for s in d["symbols"])
+    assert d["available"] is False and "7-day" in d["reason"]
+
+
+def test_a_provider_that_is_logged_out_is_asked_once(tmp_path):
+    from gexdash.providers.base import NotAuthenticated
+
+    class LoggedOut(ScanProvider):
+        def get_price_history(self, instrument, **kw):
+            ScanProvider.fetches += 1
+            raise NotAuthenticated("not logged in; run `python -m gexdash.providers.schwab login`")
+
+    ScanProvider.fetches = 0
+    set_provider(CachedProvider(LoggedOut(), ChainStore(tmp_path / "t.db")))
+    with TestClient(app) as c:
+        d = c.get("/api/pbars/scan").json()
+    assert ScanProvider.fetches == 1
+    assert all("not logged in" in s["reason"] for s in d["symbols"])
+
+
+# ----------------------------------------------------------------------
+# What a scan stores, and the stored p-bars standing in for a failed stock
+# ----------------------------------------------------------------------
+
+
+def test_every_pbar_a_scan_finds_is_stored(client):
+    from gexdash.server import get_provider
+    client.get("/api/pbars/scan")
+    stored = get_provider().store.pbar_history(session="eth")
+    assert {p["symbol"] for p in stored} == set(pbarscan.symbols()) - {"SPCX"}
+    assert all(p["status"] == "open" and p["price"] and p["first_seen"] == p["last_seen"] for p in stored)
+    h = client.get("/api/pbars/history?symbol=AAPL").json()
+    assert h["symbol"] == "AAPL" and h["count"] == 1 and h["items"][0]["side"] == "down"
+    assert client.get("/api/pbars/history?status=open").json()["count"] == len(stored)
+    assert client.get("/api/pbars/history?status=gone").status_code == 400
+
+
+def test_a_stock_that_fails_later_shows_its_stored_pbars_marked_stale(client, monkeypatch):
+    from gexdash import server
+    monkeypatch.setattr(server, "_STORED_PBAR_DAYS", 3650)     # the test bars are from January 2026
+    first = client.get("/api/pbars/scan").json()
+    aapl = next(r for r in first["items"] if r["symbol"] == "AAPL")
+
+    async def fails(inst, source, plan):
+        raise server._NoBars("feed down")
+
+    server._scan_cache.clear()
+    monkeypatch.setattr(server, "_tech_bars", fails)
+    d = client.get("/api/pbars/scan").json()
+    assert d["available"] and not any(s["ok"] for s in d["symbols"])
+    assert len(d["items"]) == len(first["items"]) and all(r["stale"] for r in d["items"])
+    old = next(r for r in d["items"] if r["symbol"] == "AAPL")
+    assert (old["tip"], old["price"], old["chance"]) == (aapl["tip"], aapl["price"], aapl["chance"])
+    assert old["left_pct"] == pytest.approx(aapl["left_pct"]) and old["as_of"]
+    by = {s["symbol"]: s for s in d["symbols"]}
+    assert by["AAPL"]["stale_as_of"] == old["as_of"] and by["SPCX"]["stale_as_of"] is None
+    assert any("last scanned" in n for n in d["notes"])
+    assert "all" not in server._scan_cache, "only stale rows: not kept"
+
+
+def test_a_pbar_too_old_to_be_active_is_not_shown_stale(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from gexdash import server
+    from gexdash.server import get_provider
+    long_ago = (datetime.now(timezone.utc) - timedelta(days=server._STORED_PBAR_DAYS + 1)).replace(tzinfo=None)
+    get_provider().store.save_pbars("AAPL", "eth", [{
+        "side": "up", "time": long_ago.isoformat(timespec="seconds"), "tip": 1, "ref": 1, "move": 1,
+        "status": "open", "days": 1, "end_time": None, "opp": None, "opp_time": None, "chance": 50,
+        "chance_4h": None, "opp_chance_4h": None, "chance_4h_start": None}], price=1.0, since=None)
+
+    async def fails(inst, source, plan):
+        raise server._NoBars("feed down")
+
+    monkeypatch.setattr(server, "_tech_bars", fails)
+    d = client.get("/api/pbars/scan").json()
+    assert d["items"] == [] and d["available"] is False
+
+
+def test_the_sqlite_store_keeps_updates_and_withdraws_pbars(tmp_path):
+    from datetime import datetime, timezone
+    store = ChainStore(tmp_path / "p.db")
+    row = {"side": "down", "time": "2026-12-17T13:10:00", "tip": 638.46, "ref": 650.92, "move": -12.46,
+           "status": "open", "days": 2, "end_time": None, "opp": 663.6, "opp_time": None, "chance": 22.4,
+           "chance_4h": 0.6, "opp_chance_4h": 0.5, "chance_4h_start": 3.1}
+    t0 = datetime(2026, 12, 21, 1, 0, tzinfo=timezone.utc)
+    store.save_pbars("QQQ", "eth", [row], price=674.0, since="2026-12-10T00:00:00", seen_at=t0)
+    store.save_pbars("QQQ", "eth", [{**row, "chance": 30.0}], price=670.0, since="2026-12-10T00:00:00")
+    (got,) = store.pbar_history("QQQ")
+    assert (got["chance"], got["price"], got["first_seen"]) == (30.0, 670.0, t0.isoformat())
+    assert got["last_seen"] > got["first_seen"]
+    store.save_pbars("QQQ", "eth", [], price=670.0, since="2026-12-18T00:00:00")
+    assert store.pbar_history("QQQ")[0]["status"] == "open", "found before the window: kept"
+    store.save_pbars("QQQ", "eth", [], price=670.0, since="2026-12-10T00:00:00")
+    assert store.pbar_history("QQQ")[0]["status"] == "withdrawn"
+    assert store.pbar_history("QQQ", status="open") == []
+    assert store.health()["ok"] and store.health()["backend"] == "sqlite"
+
+
+def test_health_names_the_store(client):
+    d = client.get("/api/health").json()
+    assert d["ok"] and d["database"]["backend"] == "sqlite"
 
 
 # ----------------------------------------------------------------------
@@ -212,3 +390,24 @@ ok(html.includes("≥ 60%"), "the badge names the threshold");
 ok(html.includes('data-sym="GS"') && html.includes("55%"), "the rest still listed");
 ok(psTableMarkup([R({ went_opposite: true })], "chance", 50).includes("went opposite first"), "opposite reached");
 """)
+
+
+def test_js_a_stale_row_is_never_highlighted_and_says_when_it_was_stored():
+    run_js("""
+const old = R({ chance: 90, stale: true, as_of: "2026-12-21T01:05:00+00:00" });
+ok(!psLikely(old, "chance", 50), "a stored chance is not a current one");
+const html = psTableMarkup([old], "chance", 50);
+ok(html.includes('class="ps-stale"') && !html.includes("ps-likely"), "dimmed, not highlighted");
+const when = techStamp("2026-12-21T01:05:00Z", "5m");
+ok(when.length > 5 && html.includes(esc(`stored, as of ${when}`)), `says when: ${when}`);
+""")
+
+
+def test_js_stocks_that_did_not_load_are_grouped_by_reason():
+    run_js("""
+const f = [{ symbol: "A", reason: "not logged in" }, { symbol: "B", reason: "no candles for B" },
+           { symbol: "C", reason: "not logged in" }];
+eq(psNotLoaded(f), [["not logged in", ["A", "C"]], ["no candles for B", ["B"]]], "most first");
+eq(psNotLoaded([]), [], "none");
+""")
+

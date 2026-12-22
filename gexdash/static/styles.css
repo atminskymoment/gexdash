@@ -735,8 +735,9 @@ svg text { font-family: var(--font); }
 .notice.info strong { color: var(--tone-info-fg); }
 #degraded { margin: 12px 20px 0; }
 
-/* Hold the previous render at reduced opacity on refetch — no skeleton
-   flash, no layout jump. */
+/* A slow load the reader asked for holds the previous render at reduced
+   opacity: no skeleton flash, no layout jump. Set by uiBusy (ui.js) only
+   after 500ms, never by a timed refresh. */
 main.stale { opacity: 0.55; transition: opacity 0.15s; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1105,6 +1106,8 @@ body[data-view="pbars"] .search { visibility: hidden; }
 .ps-table .num { text-align: right; }
 .ps-table tr.ps-likely td { background: var(--tone-success-bg); }
 .ps-table tr.ps-likely td.ps-main { color: var(--tone-success-fg); font-weight: 700; }
+.ps-table tr.ps-stale td { opacity: 0.6; }
+.ps-table tr.ps-stale td:last-child { opacity: 1; font-style: italic; }
 .ps-table tr:hover td { background: var(--glow); }
 .ps-flag { width: 1%; }
 .ps-flag .badge { height: 18px; font-size: 10.5px; }

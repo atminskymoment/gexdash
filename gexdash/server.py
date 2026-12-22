@@ -22,6 +22,8 @@ Endpoints
 ``POST /api/gamma/import``    replace a symbol's imported gamma history with a CSV
 
 ``GET /api/pbars/scan``       the P-Bars view: open p-bars of QQQ, SPY, the Nasdaq-100 top 25 and the Dow 30
+``GET /api/pbars/history``    every stored p-bar and what became of it
+``GET /api/health``           whether the server and its database answer
 
 ``astro=true`` on either chart endpoint adds the lunar-solar cycle (``cycles.py``).
 ``GET /api/auth/status``      Schwab token state; ``POST /api/auth/exchange`` and
@@ -43,7 +45,7 @@ import os
 import time
 from dataclasses import asdict
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
@@ -51,7 +53,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (
-    autosave, cycles, exposure, futures, gamma, instruments, interpretation, pbars, pbarscan, playbook, studies,
+    autosave, db, cycles, exposure, futures, gamma, instruments, interpretation, pbars, pbarscan, playbook, studies,
     technicals, vix,
 )
 from .exposure import EXPIRY_WINDOWS, ExposureConfig
@@ -62,6 +64,7 @@ from .history import capability_matrix, resolve as resolve_plan
 from .providers.base import (
     BreadthProvider,
     BreadthUnavailable,
+    NotAuthenticated,
     PriceHistoryProvider,
     PriceHistoryUnavailable,
     ProviderError,
@@ -87,9 +90,31 @@ async def _autosave_loop() -> None:
             autosave.log.warning("Option chains not saved: %s", str(exc)[:200])
 
 
+async def _prepare_database() -> None:
+    """With Postgres configured: connect, migrate, and the first time copy a
+    local install in (db.ensure_ready). Retried for a minute, since a
+    database starting alongside the server may not answer yet."""
+    for attempt in range(12):
+        try:
+            copied = await asyncio.to_thread(db.ensure_ready)
+        except Exception as exc:
+            autosave.log.warning("Postgres not ready (%s): %s", db.redact(db.database_url()), str(exc)[:200])
+            await asyncio.sleep(5)
+            continue
+        autosave.log.info("Storing data in Postgres at %s", db.redact(db.database_url()))
+        if copied is not None:
+            autosave.log.info("Copied in from %s: %s", copied["home"], json.dumps(
+                {k: v for k, v in copied.items() if k != "home"}))
+        return
+    autosave.log.error("Postgres did not answer; requests that need stored data will fail until it does.")
+
+
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
-    """Save the day's option chains (autosave.py) for as long as the server runs."""
+    """Get the database ready, then save the day's option chains
+    (autosave.py) for as long as the server runs."""
+    if db.database_url():
+        await _prepare_database()
     task = asyncio.create_task(_autosave_loop())
     try:
         yield
@@ -106,14 +131,14 @@ _provider: CachedProvider | None = None
 def get_provider() -> CachedProvider:
     """Lazily construct the provider.
 
-    Deliberately not built at import time: ``ChainStore()`` opens (and
-    creates) a database under ``GEXDASH_HOME``, so constructing it on import
-    means merely importing this module for a test writes to the real
-    ``~/.gexdash``.
+    Deliberately not built at import time: the store (``db.open_store``:
+    Postgres, or SQLite under ``GEXDASH_HOME``) connects or creates files, so
+    constructing it on import means merely importing this module for a test
+    writes to the real ``~/.gexdash``.
     """
     global _provider
     if _provider is None:
-        _provider = CachedProvider(build_provider(), ChainStore())
+        _provider = CachedProvider(build_provider(), db.open_store())
     return _provider
 
 
@@ -521,7 +546,13 @@ _UNROLLED_NOTE = ("{symbol}: contract changes are not adjusted. gexdash knows th
 
 
 class _NoBars(Exception):
-    """The provider could not serve bars; carries the reason for the payload."""
+    """The provider could not serve bars; carries the reason for the payload.
+    ``auth`` is true when the reason is the login, which no other symbol
+    will get past either."""
+
+    def __init__(self, reason: str, *, auth: bool = False) -> None:
+        super().__init__(reason)
+        self.auth = auth
 
 
 async def _tech_bars(inst, source, plan) -> tuple[object, float]:
@@ -537,6 +568,8 @@ async def _tech_bars(inst, source, plan) -> tuple[object, float]:
         bars = await asyncio.to_thread(source.get_price_history, inst, plan=plan)
     except PriceHistoryUnavailable as exc:
         raise _NoBars(str(exc)) from None
+    except NotAuthenticated as exc:
+        raise _NoBars(str(exc), auth=True) from None
     except ProviderError as exc:
         raise _NoBars(f"provider error: {exc}") from None
     _tech_cache[key] = (now, bars)
@@ -590,6 +623,10 @@ async def _pbars_block(inst, source, *, chart, first: int, iv, adjusted: bool) -
     def work() -> dict:
         series = futures.back_adjust(five)[0] if adjusted else five
         block = pbars.find(series, shift_hours=shift)
+        if not adjusted:
+            # Adjusted prices move at every contract change, so only raw
+            # ones are a record worth keeping.
+            _record_pbars(get_provider().store, inst.key, session, block, series)
         block["items"] = pbars.place(
             block["items"], times=chart.time[first:], high=chart.high[first:], low=chart.low[first:],
             kind=iv.kind, minutes=iv.minutes, shift_hours=shift)
@@ -761,29 +798,79 @@ async def api_technicals(
 
 #: One scan serves every visit for this long: it is one fetch per stock.
 _SCAN_TTL_SECONDS = 120.0
-#: A rescan asked for sooner than this gets the last one.
+#: A rescan asked for sooner than this gets the last one. Also how long a
+#: scan in which some stocks failed is kept: they are asked for again soon.
 _SCAN_MIN_SECONDS = 20.0
 #: Fetches in flight at once, well inside Schwab's 120 requests a minute.
 _SCAN_CONCURRENCY = 6
-_scan_cache: dict[str, tuple[float, dict]] = {}
+#: "all" -> (monotonic time, payload, seconds it is kept). A scan with no
+#: stock loaded is never kept: after logging in the next visit scans again.
+_scan_cache: dict[str, tuple[float, dict, float]] = {}
 _scan_lock = asyncio.Lock()
 
 
-async def _scan_one(symbol: str, source, plan, shift: float, sem: asyncio.Semaphore) -> dict:
+#: How far back a stored open p-bar may have been found and still stand in
+#: for a stock whose bars did not load: a p-bar is active for 10 trading days.
+_STORED_PBAR_DAYS = 15
+
+
+def _record_pbars(store, symbol: str, session: str, block: dict, bars) -> None:
+    """Keep what ``pbars.find`` found on ``bars`` (``store.save_pbars``).
+
+    Only bars from the first one a p-bar can be found on count as looked at:
+    one needs the typical move of the bars before it, so an older p-bar
+    stored earlier is not withdrawn just because the window moved past it.
+    A failure is logged, never raised: the scan is worth more than its record.
+    """
+    try:
+        first = min(pbars.PBarParams().typical_bars + 1, len(bars) - 1)
+        since = str(bars.time[first]) if len(bars) else None
+        store.save_pbars(symbol, session, block["items"], price=block["price"], since=since)
+    except Exception as exc:
+        autosave.log.warning("P-bars for %s not stored: %s", symbol, str(exc)[:200])
+
+
+def _stored_open_pbars(store, symbol: str) -> list[dict]:
+    """``symbol``'s p-bars that were open when last seen, as scan rows marked
+    ``stale``; [] when there are none or the store cannot say."""
+    since = (datetime.now(timezone.utc) - timedelta(days=_STORED_PBAR_DAYS)).replace(tzinfo=None)
+    try:
+        stored = store.pbar_history(symbol, session="eth", status="open",
+                                    since=since.isoformat(timespec="seconds"))
+    except Exception as exc:
+        autosave.log.warning("Stored p-bars for %s not read: %s", symbol, str(exc)[:200])
+        return []
+    return pbarscan.stale_rows(symbol, stored)
+
+
+async def _scan_failed(out: dict, reason: str, store, *, auth: bool = False) -> dict:
+    """A stock whose bars did not load, with its stored open p-bars, if any,
+    in their place (``stale``)."""
+    stale = await asyncio.to_thread(_stored_open_pbars, store, out["symbol"])
+    res = {**out, "ok": False, "reason": reason, "items": stale,
+           "stale_as_of": max((r["as_of"] for r in stale), default=None)}
+    return {**res, "auth": True} if auth else res
+
+
+async def _scan_one(symbol: str, source, plan, shift: float, sem: asyncio.Semaphore, store) -> dict:
     """One stock's open p-bars and how its fetch went. Never raises: a stock
-    that fails is a row in ``symbols`` with the reason."""
+    that fails is a row in ``symbols`` with the reason, and the p-bars it
+    had open when last seen."""
     out = {"symbol": symbol, "name": pbarscan.names().get(symbol, symbol), "groups": pbarscan.groups_of(symbol)}
     try:
         inst = _resolve(symbol)
         async with sem:
             bars, _ = await _tech_bars(inst, source, plan)
     except HTTPException as exc:
-        return {**out, "ok": False, "reason": str(exc.detail)}
+        return await _scan_failed(out, str(exc.detail), store)
     except _NoBars as exc:
-        return {**out, "ok": False, "reason": str(exc)}
+        return await _scan_failed(out, str(exc), store, auth=exc.auth)
+    except Exception as exc:     # anything else is this stock's failure, not the scan's
+        return await _scan_failed(out, f"{type(exc).__name__}: {str(exc)[:200]}", store)
     if len(bars) < 3:
-        return {**out, "ok": False, "reason": f"only {len(bars)} bar(s) returned"}
+        return await _scan_failed(out, f"only {len(bars)} bar(s) returned", store)
     block = await asyncio.to_thread(pbars.find, bars, shift_hours=shift)
+    await asyncio.to_thread(_record_pbars, store, symbol, "eth", block, bars)
     found = pbarscan.rows(symbol, block)
     return {**out, "ok": True, "price": block["price"], "last_bar": str(bars.time[-1]),
             "since": block["since"], "jumpy": block["jumpy"], "open": len(found),
@@ -794,25 +881,29 @@ async def _scan_one(symbol: str, source, plan, shift: float, sem: asyncio.Semaph
 async def api_pbars_scan(
     refresh: bool = Query(False, description="scan again now, unless the last scan is under 20 seconds old"),
 ):
-    """Every open p-bar of the 25 largest Nasdaq-100 holdings and the 30 Dow
-    stocks (``pbarscan.py``), for the P-Bars view.
+    """Every open p-bar of QQQ, SPY, the 25 largest Nasdaq-100 holdings and
+    the 30 Dow stocks (``pbarscan.py``), for the P-Bars view.
 
     Each stock's 5-minute extended-hours bars are fetched as the Chart view's
-    P-Bars pane fetches them, and its p-bars found the same way. ``items``
-    holds the open ones, highest chance by day 10 first; ``symbols`` says
-    how each stock's fetch went, so one that failed is named, not dropped.
-    The scan is kept for two minutes. Returns 200 with ``{"available":
-    false, "reason": ...}`` when the provider cannot serve bars.
+    P-Bars pane fetches them, and its p-bars found the same way and stored.
+    ``items`` holds the open ones, highest chance by day 10 first; ``symbols``
+    says how each stock's fetch went, so one that failed is named, not
+    dropped, and the p-bars it had open when last seen are listed with
+    ``stale`` set. A scan in which every stock loaded is kept for two
+    minutes, one in which some failed for 20 seconds, one in which none
+    loaded not at all. Returns 200 with ``{"available": false, "reason":
+    ...}`` when the provider cannot serve bars and nothing is stored.
     """
     provider = get_provider()
     source = getattr(provider, "provider", provider)
     if not isinstance(source, PriceHistoryProvider):
         return {"available": False, "reason": f"the {provider.name} provider does not supply price history"}
+    store = provider.store
 
     async with _scan_lock:
         cached = _scan_cache.get("all")
         now = time.monotonic()
-        if cached and now - cached[0] < (_SCAN_MIN_SECONDS if refresh else _SCAN_TTL_SECONDS):
+        if cached and now - cached[0] < min(cached[2], _SCAN_MIN_SECONDS if refresh else _SCAN_TTL_SECONDS):
             return {**cached[1], "age_seconds": round(now - cached[0], 1)}
 
         plan, _ = technicals.plan_for("5D", "5m", session="eth")
@@ -820,22 +911,34 @@ async def api_pbars_scan(
         sem = asyncio.Semaphore(_SCAN_CONCURRENCY)
         todo = pbarscan.symbols()
         # The first alone, so a lapsed access token is refreshed once rather
-        # than by every fetch at the same time.
-        first = await _scan_one(todo[0], source, plan, shift, sem)
-        rest = await asyncio.gather(*(_scan_one(s, source, plan, shift, sem) for s in todo[1:]))
+        # than by every fetch at the same time. If that fails on the login,
+        # every other fetch would too: they are not made.
+        first = await _scan_one(todo[0], source, plan, shift, sem, store)
+        if first.pop("auth", False):
+            rest = await asyncio.gather(*(
+                _scan_failed({"symbol": s, "name": pbarscan.names().get(s, s), "groups": pbarscan.groups_of(s)},
+                             first["reason"], store) for s in todo[1:]))
+        else:
+            rest = await asyncio.gather(*(_scan_one(s, source, plan, shift, sem, store) for s in todo[1:]))
         scanned = [first, *rest]
+        for s in scanned:
+            s.pop("auth", None)
 
-        items = [r for s in scanned if s["ok"] for r in s.pop("items")]
+        items = [r for s in scanned for r in s.pop("items")]
         items.sort(key=lambda r: (r["chance"] is None, -(r["chance"] or 0), abs(r["left_pct"])))
         good = [s for s in scanned if s["ok"]]
+        stale = [s for s in scanned if not s["ok"] and s.get("stale_as_of")]
         notes = []
         if not good:
-            notes.append("No stock's 5-minute history loaded, so there is nothing to scan.")
+            notes.append("No stock's 5-minute history loaded, so there is nothing new to scan.")
         elif len(good) < len(scanned):
             notes.append(f"{len(scanned) - len(good)} of {len(scanned)} stocks did not load; "
                          "they are listed with the reason.")
+        if stale:
+            notes.append(f"{len(stale)} of them had open p-bars when last scanned; those are listed as they "
+                         "were then, marked with the time, and their prices and chances are not current.")
         payload = {
-            "available": bool(good),
+            "available": bool(good or items),
             "reason": None if good else (scanned[0].get("reason") or "no stock loaded"),
             "provider": provider.name,
             "synthetic": any(s.get("synthetic") for s in good),
@@ -849,8 +952,31 @@ async def api_pbars_scan(
             "notes": notes,
             "params": asdict(pbars.PBarParams()),
         }
-        _scan_cache["all"] = (time.monotonic(), payload)
+        if good:
+            ttl = _SCAN_TTL_SECONDS if len(good) == len(scanned) else _SCAN_MIN_SECONDS
+            _scan_cache["all"] = (time.monotonic(), payload, ttl)
         return {**payload, "age_seconds": 0.0}
+
+
+#: What ``status`` may be on /api/pbars/history.
+_PBAR_STATUSES = ("open", "closed", "expired", "withdrawn")
+
+
+@app.get("/api/pbars/history")
+async def api_pbars_history(
+    symbol: str | None = Query(None, description="one symbol, or every stored one"),
+    status: str | None = Query(None, description=" ".join(_PBAR_STATUSES)),
+    limit: int = Query(200, ge=1, le=5000),
+):
+    """Stored p-bars, newest first: every one a scan or chart has found, with
+    the status it had when last seen (open, closed, expired, or withdrawn:
+    no longer found on the latest bars) and when it was first and last seen."""
+    if status is not None and status not in _PBAR_STATUSES:
+        raise HTTPException(400, f"status must be one of {list(_PBAR_STATUSES)}")
+    key = _resolve(symbol).key if symbol else None
+    store = get_provider().store
+    items = await asyncio.to_thread(store.pbar_history, key, status=status, limit=limit)
+    return {"symbol": key, "status": status, "count": len(items), "items": items}
 
 
 # ---------------------------------------------------------------------
@@ -1268,6 +1394,7 @@ async def api_auth_exchange(payload: dict = Body(...)):
             continue
 
         _breadth_cache.clear()
+        _scan_cache.clear()           # a scan kept from before the login says "not logged in"
         status = auth.status()
         return {
             "ok": True,
@@ -1299,6 +1426,7 @@ async def api_auth_logout():
         auth.token_path.unlink()
     auth._token = None
     _breadth_cache.clear()
+    _scan_cache.clear()
     return {"ok": True, "removed": existed}
 
 
@@ -1400,6 +1528,19 @@ async def api_symbol(symbol: str = Query(..., description="anything a user may t
         "exposure": {"available": inst.exposure_unavailable is None,
                      "reason": inst.exposure_unavailable},
     }
+
+
+@app.get("/api/health")
+async def api_health():
+    """Whether the server and its store answer: ``database`` names the store
+    (postgres or sqlite) and, for Postgres, what it holds. 503 when the store
+    does not answer, so a container health check can use it."""
+    info = await asyncio.to_thread(get_provider().store.health)
+    body = {"ok": bool(info.get("ok")), "provider": get_provider().name, "database": info}
+    if not body["ok"]:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(body, status_code=503)
+    return body
 
 
 @app.get("/api/meta")

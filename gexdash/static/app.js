@@ -327,13 +327,13 @@ function renderNoExposure(symbol, reason) {
 /** One exposure fetch (/api/exposure) with the current filters, drawn by
  *  render(). Used at startup, after Refresh, and for filter changes while
  *  the stream is paused; while streaming, each SSE message goes through
- *  render() instead. The mounted view is greyed (.stale) while it runs, and
- *  on failure the last good render stays on screen under an error notice. */
+ *  render() instead. Every caller is something the reader did (a symbol,
+ *  a filter, Refresh), so the mounted view dims if it is slow (uiBusy); on
+ *  failure the last good render stays on screen under an error notice. */
 async function load() {
-  const host = activeMain();
-  // Only the exposure views draw this payload; greying the Chart or VIX
+  // Only the exposure views draw this payload; dimming the Chart or VIX
   // view while a chain loads would mark data as stale that is not.
-  if (state.view === "terminal" || state.view === "columns") host.classList.add("stale");
+  const done = state.view === "terminal" || state.view === "columns" ? uiBusy(activeMain()) : null;
   try {
     const res = await fetch(`/api/exposure?${params()}`);
     const body = await res.json();
@@ -347,7 +347,7 @@ async function load() {
     if (!state.data || state.data.instrument !== state.symbol) renderNoExposure(state.symbol, err.message);
     else notice(err.message, true);
   } finally {
-    host.classList.remove("stale");
+    done?.();
   }
 }
 

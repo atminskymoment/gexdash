@@ -336,7 +336,12 @@
       <div class="draw-bar" id="draw-bar-tech" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
       <div class="tech-wrap draw-area">
         <div id="tech-chart"></div>
-        <div id="tech-legend" class="tech-legend" aria-live="off"></div>
+        <div id="tech-legend" class="tech-legend" hidden>
+          <button type="button" id="tech-legend-more" class="tl-more-btn" aria-expanded="false"
+                  aria-controls="tech-legend-rows" aria-label="Show the indicator values"
+                  data-tip="Show the indicator values" hidden><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3.5L6.5 7 3 10.5M7.5 3.5L11 7l-3.5 3.5"/></svg></button>
+          <div id="tech-legend-rows" aria-live="off"></div>
+        </div>
         <button type="button" id="tech-latest" class="chart-latest" hidden aria-label="Jump to the latest candle"
           title="Jump to the latest candle, keeping this zoom"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 5l5 5-5 5M10.5 5l5 5-5 5"/></svg></button>
       </div>

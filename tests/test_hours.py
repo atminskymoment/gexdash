@@ -55,13 +55,15 @@ def test_every_views_timer_waits_for_the_market():
 const document = {{ hidden: false }}, loads = [], ticks = [];
 setInterval = (fn) => ticks.push(fn); clearInterval = () => {{}};
 loadTechnicals = () => loads.push("chart"); loadVix = () => loads.push("vix"); loadPlaybook = (v) => loads.push("play " + v);
+loadTechBook = () => loads.push("book");
 const $ = () => ({{ addEventListener() {{}} }}), storeGet = () => null;
 startTechTimer(); startVixTimer(); initPlaybook();
-eq(ticks.length, 3, "timers");
+eq(ticks.length, 4, "timers");
 tech.interval = "5m";
+tech.data = {{ available: true, symbol: "QQQ", book: {{ available: true, state: "open" }} }};
 const run = (now) => {{ loads.length = 0; mktNow = () => now; for (const v of ["chart", "vix"]) {{ state.view = v; ticks.forEach((fn) => fn()); }} return [...loads]; }};
 eq(run({ms(2026, 12, 19, 12)}), [], "Saturday");
-eq(run({ms(2026, 12, 20, 18)}), ["chart", "play chart", "vix", "play vix"], "Sunday evening");
+eq(run({ms(2026, 12, 20, 18)}), ["chart", "book", "play chart", "vix", "play vix"], "Sunday evening");
 """, "technicals.js", "pbars.js", "playbook.js", "vix.js")
 
 

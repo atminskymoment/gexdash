@@ -153,6 +153,7 @@ def set_provider(provider: CachedProvider) -> None:
     _provider = provider
     _breadth_cache.clear()
     _tech_cache.clear()
+    _book_cache.clear()
     livetail.TAPE.clear()
     _vix_quote_cache.clear()
     _play_cache.clear()
@@ -595,6 +596,60 @@ def _read_last_trade(inst, source) -> None:
         livetail.TAPE.add(inst.key, at_ms, price)
 
 
+#: Seconds a bid/ask read is shared: the Chart view asks every 2 seconds, in
+#: every tab it is open in.
+_BOOK_TTL_SECONDS = 1.5
+_book_cache: dict[str, tuple[float, dict]] = {}
+
+
+async def _read_book(inst) -> dict:
+    """The best bid and ask for ``inst`` as ``/api/quote`` serves it.
+
+    ``available`` is false, with a ``reason``, when the provider has no
+    ``get_book`` (the mock) or quotes no bid or ask (an index); a failed
+    read says so in ``error`` too, so the chart keeps the book it has.
+    """
+    now = time.monotonic()
+    hit = _book_cache.get(inst.key)
+    if hit and now - hit[0] < _BOOK_TTL_SECONDS:
+        return hit[1]
+    provider = get_provider()
+    source = getattr(provider, "provider", provider)
+    read = getattr(source, "get_book", None)
+    out: dict = {"symbol": inst.key, "available": False}
+    if read is None:
+        out["reason"] = f"the {provider.name} provider has no bid or ask"
+    else:
+        try:
+            book = await asyncio.to_thread(read, inst)
+        except ProviderError as exc:
+            out |= {"reason": f"provider error: {exc}", "error": True}
+        else:
+            if book is None:
+                out["reason"] = f"Schwab quotes no bid or ask for {inst.quote_symbol}"
+            else:
+                at = book["at_ms"]
+                out = {"symbol": inst.key, "available": True,
+                       **{k: book[k] for k in ("bid", "ask", "bid_size", "ask_size", "overnight", "state")},
+                       "time": datetime.fromtimestamp(at / 1000, tz=timezone.utc).isoformat() if at else None}
+    _book_cache[inst.key] = (time.monotonic(), out)
+    return out
+
+
+@app.get("/api/quote")
+async def api_quote(symbol: str = Query("QQQ")):
+    """Best bid and ask with their sizes, and whether the market is open.
+
+    `state` is `open` while the book is current, `closed` when it is the last one quoted before
+    the close, `halted` while trading is halted. `overnight` is true for the overnight session's
+    book (20:00-04:00 ET). Sizes are shares, contracts for futures; `time` is when the book was
+    quoted (UTC). `available: false` with a `reason` when there is no bid or ask (an index, or the
+    mock provider), and with `error: true` when the read failed. Shared for 1.5 s. 404 unknown
+    `symbol`.
+    """
+    return await _read_book(_resolve(symbol))
+
+
 def _live_note(first_stamp: str, count: int) -> str:
     """The chart note for bars built from the live tape."""
     start = datetime.fromisoformat(first_stamp).replace(tzinfo=timezone.utc).astimezone(EXCHANGE_TZ)
@@ -735,6 +790,8 @@ async def api_technicals(
         bars, age = await _tech_bars(inst, source, plan)
     except _NoBars as exc:
         return {"available": False, "symbol": inst.key, "reason": str(exc)}
+    # The legend's bid and ask, read while the chart is computed.
+    book = asyncio.create_task(_read_book(inst))
 
     # Trades past what the feed has published (livetail.py): read on every
     # intraday chart of a stock or ETF, so the tape is filling whichever
@@ -758,6 +815,7 @@ async def api_technicals(
             daily = None
 
     if len(bars) < 2:
+        book.cancel()
         return {"available": False, "symbol": inst.key,
                 "reason": f"only {len(bars)} bar(s) returned for {inst.key}"}
 
@@ -834,6 +892,7 @@ async def api_technicals(
         "notes": notes,
         "plan": plan.to_dict(),
         "caps": technicals.capabilities(),
+        "book": await book,
     })
     return payload
 

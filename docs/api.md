@@ -8,6 +8,7 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `GET` | `/` | The dashboard |
 | `GET` | `/api/exposure` | Full exposure surface, levels, regime, diagnostics |
 | `GET` | `/api/spot` | Current underlying price |
+| `GET` | `/api/quote` | Best bid and ask with their sizes, and whether the market is open (the Chart view's legend) |
 | `GET` | `/api/stream` | SSE — the surface re-priced on each spot tick |
 | `GET` | `/api/history` | Intraday OHLCV bars + VWAP (optional capability) |
 | `GET` | `/api/breadth` | Exchange market internals + session A/D line (optional) |
@@ -209,6 +210,42 @@ curl -N "http://127.0.0.1:8420/api/stream?symbol=SPX&max_events=3"   # bounded
 
 The generator polls `request.is_disconnected()`, so a closed tab stops the
 loop rather than leaving the server re-pricing forever.
+
+## `GET /api/quote`
+
+The best bid and ask with their sizes. The Chart view's legend reads it every
+2 seconds while the book is current, and every 30 seconds once it's closed.
+
+```bash
+curl "http://127.0.0.1:8420/api/quote?symbol=QQQ"
+```
+
+```jsonc
+{"symbol": "QQQ", "available": true,
+ "bid": 670.13, "ask": 670.17, "bid_size": 80, "ask_size": 280,   // shares; contracts for futures
+ "overnight": false,          // true: the overnight session's book, 20:00-04:00 ET
+ "state": "open",             // "open" | "closed" | "halted"
+ "time": "2026-12-22T22:15:30+00:00"}   // when the book was quoted
+```
+
+Schwab's quote carries two books: the regular one, which covers pre-market
+and after-hours trading, and the overnight session's. The one that quoted
+last is served.
+
+`state` is `closed` when the book is the last one quoted before the market
+closed:
+
+- **Futures** use Schwab's own status for the contract, which reads `Closed`
+  in the 17:00–18:00 ET break and at weekends.
+- **Equities** still read `Normal` after the close. An equity's book counts as
+  open inside the day's hours from Schwab's `/markets`: 07:00–20:00 ET, with
+  holidays and early closes marked. Outside those hours (04:00–07:00 and
+  overnight), it counts as open while it has changed in the last 2 minutes.
+
+An index has no bid or ask. For one, and under the mock provider, the
+response is `available: false` with a `reason`. A failed read adds
+`error: true`, and the chart keeps its last book marked as not updating. One
+read is shared for 1.5 seconds.
 
 ## `POST /api/refresh`
 
@@ -427,7 +464,8 @@ exchange date (a futures session opening Sunday 18:00 is Monday's). The
   "params": {...},                          // every threshold, see TechParams
   "rules": [{"key": "buy", "name": "BUY", "text": "From flat: ..."}, ...],
   "plan": {...},
-  "caps": {...}                             // intervals with their ranges; sessions
+  "caps": {...},                            // intervals with their ranges; sessions
+  "book": {"available": true, "bid": 670.13, ...}   // the legend's bid and ask, as /api/quote
 }
 ```
 
@@ -971,6 +1009,7 @@ http://127.0.0.1:8420/?view=chart&chart=ES&chart_range=2Y&chart_interval=1D&char
 | `chart_adjust` | `on` `off` (ES, NQ) | URL → stored preference → `on` |
 | `chart_astro` | `on` `off`: the Chart view's Moon/Sun layer | URL → stored preference → `off` |
 | `chart_pbars` | `on` `off`: the Chart view's P-Bars pane | URL → stored preference → `on` |
+| `chart_legend` | `open` `closed`: the Chart view legend's line values and Moon | URL → stored preference → `closed` |
 | `chart_profile_gap` | `-10` to `10`: bars between the newest one and the volume profile | URL → stored preference → `10` |
 
 Apart from `view`, a value in the URL applies to that page and is not stored;

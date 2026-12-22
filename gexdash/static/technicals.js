@@ -95,6 +95,9 @@ function techProfileGap(raw) {
  *  every other tick. The server's caps carry the same two numbers. */
 const TECH_TICK_MS = 30_000;
 const TECH_DAILY_RELOAD_MS = 55_000;
+// The legend's bid and ask: asked for every 2 s, every 30 s once closed.
+const TECH_BOOK_TICK_MS = 2_000;
+const TECH_BOOK_CLOSED_MS = 30_000;
 
 const tech = {
   symbol: "QQQ",
@@ -126,6 +129,10 @@ const tech = {
   geom: null,
   timer: null,
   seq: 0,
+  // The bid and ask poll (techBookTick); the book itself is tech.data.book.
+  bookTimer: null,
+  bookAt: 0,
+  bookBusy: false,
   layers: {
     smma: true, ema: true, bb2: true, bb3: true,
     ranges: true, levels: true, profile: true, signals: true, supertrend: true,
@@ -137,6 +144,8 @@ const tech = {
     // Pre-market, after-hours and overnight shading on intraday bars.
     hours: true,
   },
+  // The legend's indicator and Moon rows (.tl-more), shown by its » button.
+  legendOpen: false,
 };
 
 const TECH_LAYERS = [
@@ -349,6 +358,7 @@ function initTechnicals() {
   tech.adjust = read("chart_adjust", "on", (v) => v === "on" || v === "off") === "on";
   tech.layers.astro = read("chart_astro", "off", (v) => v === "on" || v === "off") === "on";
   tech.layers.pbars = read("chart_pbars", "on", (v) => v === "on" || v === "off") === "on";
+  tech.legendOpen = read("chart_legend", "closed", (v) => v === "open" || v === "closed") === "open";
   tech.profileGap = techProfileGap(read("chart_profile_gap", "", (v) => /^[+-]?\d+$/.test(v.trim())));
 
   $("tech-symbols").innerHTML = TECH_SYMBOLS
@@ -433,6 +443,12 @@ function initTechnicals() {
   $("tech-zoom-out").addEventListener("click", () => techZoomBy(1.5));
   $("tech-zoom-reset").addEventListener("click", () => { tech.zoom = null; tech.yRange = null; renderTechnicals(); });
   $("tech-latest").addEventListener("click", techGoLatest);
+  $("tech-legend-more").addEventListener("click", () => {
+    tech.legendOpen = !tech.legendOpen;
+    techRemember("chart_legend", tech.legendOpen ? "open" : "closed");
+    // Re-measured: the plot's strip under the legend grows or shrinks with it.
+    renderTechnicals();
+  });
   $("tech-yshrink").addEventListener("click", () => techScaleY(1.25));
   $("tech-yexpand").addEventListener("click", () => techScaleY(0.8));
   $("tech-yauto").addEventListener("click", () => { tech.yRange = null; renderTechnicals(); });
@@ -611,6 +627,10 @@ async function loadTechnicals({ background = false } = {}) {
     prev.range === body.range && prev.interval === body.interval && prev.session === body.session &&
     prev.adjusted === body.adjusted;
   tech.data = { ...body, symbol: body.symbol || tech.symbol, key, fetchedAt: Date.now() };
+  if (body.available) {
+    tech.data.book = techBookNext(prev?.book, body.book);
+    tech.bookAt = Date.now();
+  }
   if (!same) { tech.zoom = null; tech.yRange = null; }
   else if (!tech.drag && tech.geom) tech.zoom = techFollow(tech.zoom, tech.geom.hi, prev.close.length, body.close.length);
   if (state.view === "chart" && play.wanted.chart !== tech.symbol) loadPlaybook("chart");
@@ -628,12 +648,88 @@ function startTechTimer() {
     if (!techIsIntraday(tech.interval) && Date.now() - tech.loadedAt < TECH_DAILY_RELOAD_MS) return;
     loadTechnicals({ background: true });
   }, TECH_TICK_MS);
+  tech.bookTimer = setInterval(techBookTick, TECH_BOOK_TICK_MS);
 }
 
-/** Stop the refresh timer; setView() calls it when another view is mounted. */
+/** Stop the refresh timers; setView() calls it when another view is mounted. */
 function stopTechTimer() {
   clearInterval(tech.timer);
-  tech.timer = null;
+  clearInterval(tech.bookTimer);
+  tech.timer = tech.bookTimer = null;
+}
+
+/* ------------------------------------------------------------ bid / ask */
+
+/** The legend's bid and ask, on its 2-second timer: only while the view is
+ *  on screen and the market is not shut for the weekend (hours.js), every
+ *  30 s while the book is closed, to catch the open, and never for a symbol
+ *  with no book (an index). */
+function techBookTick() {
+  const b = tech.data?.book;
+  if (state.view !== "chart" || document.hidden || mktPaused() || !b?.available) return;
+  if (b.state === "closed" && Date.now() - tech.bookAt < TECH_BOOK_CLOSED_MS) return;
+  loadTechBook();
+}
+
+/** Read /api/quote for the chart's symbol and show it in the legend. */
+async function loadTechBook() {
+  const symbol = tech.data?.symbol;
+  if (!symbol || tech.bookBusy) return;
+  tech.bookBusy = true;
+  let body;
+  try {
+    const res = await fetch(`/api/quote?symbol=${encodeURIComponent(symbol)}`);
+    body = await res.json();
+    if (!res.ok) body = { symbol, available: false, error: true, reason: body.detail || `HTTP ${res.status}` };
+  } catch (err) {
+    body = { symbol, available: false, error: true, reason: err.message };
+  } finally {
+    tech.bookBusy = false;
+  }
+  tech.bookAt = Date.now();
+  // The chart may have moved to another symbol meanwhile.
+  if (!tech.data?.available || tech.data.symbol !== body.symbol) return;
+  const before = tech.data.book;
+  tech.data.book = techBookNext(before, body);
+  techBookPaint(before);
+}
+
+/** The book to show after a read: the new one, or after a failed read the
+ *  last good one of the same symbol, marked as not updating. */
+function techBookNext(prev, next) {
+  if (next?.error && prev?.available && prev.symbol === next.symbol) return { ...prev, failing: true };
+  return next || null;
+}
+
+/** What decides the book row's length: whether there is one, and its notes. */
+const techBookShape = (b) => (b?.available ? [b.state, !!b.overnight, !!b.failing].join() : "");
+
+/** Show a new book: in place when only its figures changed, else by a full
+ *  render, which measures the legend's strip again. */
+function techBookPaint(before) {
+  const now = tech.data?.book;
+  const el = document.querySelector("#tech-legend .tl-book");
+  if (el && techBookShape(before) === techBookShape(now)) el.outerHTML = techBookRow(now);
+  else if (state.view === "chart") renderTechnicals();
+}
+
+/** The legend's bid and ask row, or "" when there is no book. Sizes are
+ *  shares, contracts for futures. A book that is not current says so:
+ *  "* market closed" with the time it was quoted, or "* trading halted". */
+function techBookRow(b) {
+  if (!b?.available) return "";
+  const side = (name, price, size) => `<span class="tl-item">${name} <b>${techPx(price)}</b> × ` +
+    `${techOk(size) ? size.toLocaleString("en-US") : "—"}</span>`;
+  const at = b.time ? tzInstant(b.time) : null;
+  const notes = [];
+  if (b.overnight) notes.push(`<span class="tl-when">Overnight</span>`);
+  if (b.state === "closed") {
+    notes.push(`<span class="tl-closed">* market closed</span>`);
+    if (at) notes.push(`<span class="muted">quoted ${tzStamp(at)} ${tzTag(at)}</span>`);
+  } else if (b.state === "halted") notes.push(`<span class="tl-closed">* trading halted</span>`);
+  if (b.failing) notes.push(`<span class="muted">not updating</span>`);
+  return `<div class="tl-row tl-book">${side("Bid", b.bid, b.bid_size)}${side("Ask", b.ask, b.ask_size)}` +
+    `${notes.join("")}</div>`;
 }
 
 /* ---------------------------------------------------------------- render */
@@ -737,7 +833,7 @@ function renderTechnicals() {
 
   if (!d) {
     host.innerHTML = `<div class="nodata">Loading ${esc(tech.symbol)}…</div>`;
-    $("tech-legend").innerHTML = "";
+    techLegendSet("");
     $("tech-note").textContent = "";
     tech.geom = null;
     return;
@@ -748,7 +844,7 @@ function renderTechnicals() {
     host.innerHTML = `<div class="nodata"><div>${esc(tech.symbol)} price history unavailable<br>
       <span class="small">${esc(d.reason || "no reason given")}</span>
       ${login ? `<br><span class="small"><a href="/connect">Reconnect Schwab →</a></span>` : ""}</div></div>`;
-    $("tech-legend").innerHTML = "";
+    techLegendSet("");
     $("tech-note").textContent = "";
     techRules(d);
     tech.geom = null;
@@ -774,7 +870,7 @@ function renderTechnicals() {
   // bar's values and add that height to the pane as a strip the plot never
   // enters, so no candle or marker is drawn under it.
   const legendEl = $("tech-legend");
-  legendEl.innerHTML = techLegendRows(d, hb - 1);
+  techLegendSet(techLegendRows(d, hb - 1));
   const legendBottom = legendEl.offsetHeight ? legendEl.offsetTop + legendEl.offsetHeight : 0;
   const inset = Math.max(0, Math.ceil(legendBottom + 6 - top));
   const panes = {};
@@ -1468,8 +1564,24 @@ function techLegend(index) {
   if (!d || !d.available || !g) return;
   // At rest the legend shows the last bar in view, never a future date.
   const i = index == null ? Math.min(g.hi, g.bars) - 1 : index;
-  $("tech-legend").innerHTML = techLegendRows(d, i);
+  techLegendSet(techLegendRows(d, i));
   techPaneTitles(d, i, index == null);
+}
+
+/** Put legend markup in place, "" hiding the legend. Only the rows are
+ *  rewritten: the » button stays put, so the cursor crossing bars on its way
+ *  to it neither moves nor replaces it. The button shows while some rows are
+ *  details (.tl-more) and says whether they are open. */
+function techLegendSet(html) {
+  const legend = $("tech-legend"), rows = $("tech-legend-rows"), btn = $("tech-legend-more");
+  rows.innerHTML = html;
+  legend.hidden = !html;
+  legend.classList.toggle("open", tech.legendOpen);
+  btn.hidden = !rows.querySelector(".tl-more");
+  const tip = tech.legendOpen ? "Hide the indicator values" : "Show the indicator values";
+  btn.setAttribute("aria-expanded", String(tech.legendOpen));
+  btn.setAttribute("aria-label", tip);
+  btn.dataset.tip = tip;
 }
 
 /** Legend markup for slot i: a bar, or past the last bar a lunar-solar
@@ -1487,7 +1599,7 @@ function techLegendRows(d, i) {
       `<span class="muted">projected · lunar-solar cycle</span>` +
       `<span class="tl-when">${techStamp(techSlotTime(d, i), d.interval)}</span>` +
       (s?.path !== null && s?.path !== undefined ? item(null, "Path", techPx(s.path)) : "") + `</div>` +
-      (astro ? techAstroLegendRow(astro, i, total, item, false) : "");
+      techBookRow(d.book) + techLegendMore(astro ? techAstroLegendRow(astro, i, total, item, false) : "");
   }
   const prev = i > 0 ? d.close[i - 1] : d.prev_close;
   const chg = techOk(prev) && prev ? ((d.close[i] - prev) / prev) * 100 : null;
@@ -1507,6 +1619,8 @@ function techLegendRows(d, i) {
       `${item(null, "L", techPx(d.low[i]))}${item(null, "C", techPx(d.close[i]))}` +
       `<span class="tl-chg ${dir}">${chg === null ? "" : `${techSigned(d.close[i] - prev)} (${techSigned(chg)}%)`}</span></div>`,
   ];
+  const book = techBookRow(d.book);
+  if (book) rows.push(book);
   const ov = TECH_OVERLAYS.filter((o) => tech.layers[o.layer])
     .map((o) => item(o.colour, o.label, techPx(d.series[o.key]?.[i])));
   if (tech.layers.supertrend && d.series.st_up) {
@@ -1521,10 +1635,14 @@ function techLegendRows(d, i) {
     ov.push(item(null, "Range high", techPx(d.current_range.high)));
     ov.push(item(null, "Range low", techPx(d.current_range.low)));
   }
-  if (ov.length) rows.push(`<div class="tl-row">${ov.join("")}</div>`);
-  if (astro) rows.push(techAstroLegendRow(astro, i, total, item, i === total - 1));
+  rows.push(techLegendMore((ov.length ? `<div class="tl-row">${ov.join("")}</div>` : "") +
+    (astro ? techAstroLegendRow(astro, i, total, item, i === total - 1) : "")));
   return rows.join("");
 }
+
+/** The legend's detail rows -- every visible line's value and the Moon --
+ *  in the block its » button shows and hides; "" when there are none. */
+const techLegendMore = (html) => (html ? `<div class="tl-more">${html}</div>` : "");
 
 /** The legend's Moon row for slot i: phase and share lit, distance and
  *  declination, and on the latest bar the next new or full moon. */

@@ -411,7 +411,11 @@ week), prices are shifted so the last close meets the first open after it.
 the price pane at each change. The roll date is verified against the index
 from December 2022. Before that the step was too small to locate, and the
 note counts how many of the rolls shown fall in that period. The legend and every pane title follow the cursor; the legend has a
-strip of its own above the plot, so it never covers a candle. The wheel zooms
+strip of its own above the plot, so it never covers a candle. Under its first
+line, the best bid and ask with their sizes are read every 2 seconds. The
+value of each line and the Moon wait behind **»** before the symbol. When
+no session is trading, the last ones quoted are shown, with
+**\* market closed** and the time they were quoted. The wheel zooms
 over the price pane only, so the page still scrolls over the panes below it.
 The volume profile has a strip of its own too, against the axis. **Profile gap**
 (−10 to +10, default 10) sets the bars between it and the newest one; below 0

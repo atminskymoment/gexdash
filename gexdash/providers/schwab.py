@@ -46,7 +46,7 @@ import httpx
 from ..bars import PriceBars, build_bars
 from ..breadth import BreadthSnapshot, build_snapshot, BREADTH_SYMBOLS
 from ..chain import OptionChain, build_chain
-from ..sessions import exchange_today, previous_session
+from ..sessions import EXCHANGE_TZ, exchange_today, previous_session
 from .. import instruments as _instruments
 from ..instruments import Instrument
 from .base import BreadthUnavailable, NotAuthenticated, PriceHistoryUnavailable, ProviderError
@@ -142,6 +142,98 @@ def _newest_trade(node: dict) -> tuple[float, int] | None:
         if price and isinstance(at, (int, float)) and at > 0 and (best is None or at > best[1]):
             best = (price, int(at))
     return best
+
+
+#: How recently an equity's book must have changed to count as current
+#: outside Schwab's hours for the day (:func:`_equity_sessions`): from 04:00
+#: to the 07:00 pre-market start, and in the overnight session, where the
+#: book of a symbol that trades there changes every few seconds.
+BOOK_FRESH_SECONDS = 120
+
+#: Seconds before a failed market-hours read is tried again.
+_HOURS_RETRY_SECONDS = 300.0
+
+
+def _size(value) -> int | None:
+    """A bid or ask size, or None when Schwab sends none."""
+    size = _clean(value)
+    return int(size) if size is not None and size >= 0 else None
+
+
+def _newest_book(node: dict) -> dict | None:
+    """The best bid and ask in a ``/quotes`` entry, from whichever of its
+    ``quote`` and ``extended`` blocks quoted last; None when neither has
+    one, as for an index (``$SPX`` carries no bid or ask).
+
+    ``extended`` is the overnight session's book, 20:00-04:00 ET (see
+    :func:`_newest_trade`). Checked 2026-12-22 at 17:15 ET: it still held
+    03:59:59's quote while ``quote`` carried the after-hours book. Sizes are
+    shares, contracts for futures: QQQ's 80 and 280 at $670 are whole 40-share
+    lots, and the overnight book's 127 and 1 are no lot at all.
+    """
+    best: dict | None = None
+    for block in ("quote", "extended"):
+        fields = node.get(block) or {}
+        bid, ask = _clean(fields.get("bidPrice")), _clean(fields.get("askPrice"))
+        if not bid and not ask:
+            continue
+        stamps = (fields.get(k) for k in ("quoteTime", "bidTime", "askTime"))
+        at = max((int(s) for s in stamps if isinstance(s, (int, float)) and s > 0), default=0)
+        if best is None or at > best["at_ms"]:
+            best = {"bid": bid or None, "ask": ask or None,
+                    "bid_size": _size(fields.get("bidSize")), "ask_size": _size(fields.get("askSize")),
+                    "at_ms": at, "overnight": block == "extended"}
+    return best
+
+
+def _equity_sessions(data: dict) -> list[tuple[int, int]]:
+    """A day's equity sessions from ``/markets``, as (start, end) epoch ms.
+
+    Pre-market, regular and after-hours; none on a holiday, where ``isOpen``
+    is false. Checked 2026-12-22: 07:00-09:30, 09:30-16:00 and 16:00-20:00
+    ET; on 24 December the regular session ends at 13:00 and after-hours at
+    17:00, and 25 December is closed. Its futures hours are not used: they
+    read an hour early (ES "16:00-17:00" for the daily break, which runs
+    17:00-18:00 ET).
+    """
+    out: list[tuple[int, int]] = []
+    for market in (data.get("equity") or {}).values():
+        if not isinstance(market, dict) or not market.get("isOpen"):
+            continue
+        for spans in (market.get("sessionHours") or {}).values():
+            for span in spans or ():
+                try:
+                    start, end = (datetime.fromisoformat(span[k]) for k in ("start", "end"))
+                except (KeyError, TypeError, ValueError):
+                    continue
+                out.append((int(start.timestamp() * 1000), int(end.timestamp() * 1000)))
+    return out
+
+
+def book_state(book: dict, *, status: str, future: bool, sessions: list[tuple[int, int]] | None,
+               now_ms: int) -> str:
+    """Whether a book is current: "open", "closed" (the last one quoted
+    before the market closed) or "halted".
+
+    Futures say so themselves: their ``securityStatus`` reads "Closed" in the
+    daily break and at weekends (checked 2026-12-22 at 17:15 ET on /ESH27).
+    An equity's still reads "Normal" after the close, so an equity's book is
+    current inside the day's ``sessions``, and outside them -- or when they
+    could not be read -- while it has changed in the last
+    :data:`BOOK_FRESH_SECONDS`. The overnight book goes by that age alone.
+    """
+    status = status.lower()
+    fresh = now_ms - book["at_ms"] <= BOOK_FRESH_SECONDS * 1000
+    if status == "halted":
+        return "halted"
+    if book["overnight"]:
+        return "open" if fresh else "closed"
+    if status == "closed":
+        return "closed"
+    if future:
+        return "open"
+    within = any(start <= now_ms < end for start, end in sessions or ())
+    return "open" if within or fresh else "closed"
 
 
 #: What a futures chain request gets. thinkorswim trades options on futures;
@@ -545,6 +637,42 @@ class SchwabProvider:
         if best:
             self._assert_plausible(instrument, best[0], "last trade")
         return best
+
+    def get_book(self, instrument: Instrument, *, now_ms: int | None = None) -> dict | None:
+        """The best bid and ask with their sizes (:func:`_newest_book`), the
+        time they were quoted (epoch ms, ``at_ms``) and whether the market is
+        open for them (``state``, :func:`book_state`). None when Schwab
+        quotes no bid or ask for the symbol. Raises :class:`ProviderError`
+        like :meth:`get_spot`.
+        """
+        data = self._get("/quotes", {"symbols": instrument.quote_symbol})
+        node = _quote_node(data, instrument.quote_symbol)
+        book = _newest_book(node) if node else None
+        if book is None:
+            return None
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        future = instrument.is_future or node.get("assetMainType") == "FUTURE"
+        status = str((node.get("quote") or {}).get("securityStatus") or "")
+        sessions = None if future else self._equity_hours(now_ms)
+        return {**book, "state": book_state(book, status=status, future=future, sessions=sessions,
+                                            now_ms=now_ms)}
+
+    def _equity_hours(self, now_ms: int) -> list[tuple[int, int]] | None:
+        """Today's equity sessions (:func:`_equity_sessions`), read once a
+        day; None while they cannot be read, retried every few minutes."""
+        day = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc).astimezone(EXCHANGE_TZ).date()
+        cache = self.__dict__.setdefault("_hours_cache", {})
+        hit = cache.get(day)
+        if hit is not None and (hit[1] is not None or time.monotonic() - hit[0] < _HOURS_RETRY_SECONDS):
+            return hit[1]
+        try:
+            sessions = _equity_sessions(self._get("/markets", {"markets": "equity", "date": day.isoformat()}))
+        except ProviderError as exc:
+            log.debug("Equity market hours for %s unavailable: %s", day, exc)
+            sessions = None
+        cache.clear()
+        cache[day] = (time.monotonic(), sessions)
+        return sessions
 
     def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
         """Last, open, high and low for a batch of symbols in one /quotes call.

@@ -274,7 +274,20 @@ option chain.
 6. **Playbook**, in one line: the verdict, how many greek checks agree and
    the first target. Click it to open the [whole card](#playbook).
 7. **Legend.** Open, high, low, close and change for the bar under the
-   cursor, and the value of every visible line.
+   cursor. Under them are the best **bid and ask with their sizes**,
+   refreshed every 2 seconds whatever the cursor is over. The value of every
+   visible line, and the Moon's, is hidden at first: **»** before the symbol
+   shows it, and the chart remembers your choice. Bid and ask sizes are in
+   shares, or contracts for futures.
+   - **Overnight** marks the overnight session's book, 20:00–04:00 ET, on the
+     symbols that trade then.
+   - When no session is trading, the last bid and ask quoted are shown with
+     **\* market closed** and the time they were quoted, for example ES in its
+     17:00–18:00 ET break, any stock after 20:00 that doesn't trade overnight,
+     at weekends and on holidays. Schwab's market hours mark the holidays and
+     early closes.
+   - **\* trading halted** marks a halt.
+   - An index such as SPX has no bid or ask, so the line isn't shown.
 8. **Signals.** BUY, ADD, TRIM and SELL follow one position at a time.
 9. **Bases and breakouts.** A dotted box marks a consolidation base; a close
    above it is a Breakout, a close below it a Breakdown.
@@ -514,7 +527,8 @@ of the price pane at each change.
 
 Both price charts, the Terminal's and the Chart view's, have a drawing
 toolbar down their left side. Each group opens a menu of its tools, each
-with an icon sketching what it draws. A drawing belongs to its symbol, not to the
+with an icon sketching what it draws. A small **›** at a button's right edge
+marks the ones that open a menu. A drawing belongs to its symbol, not to the
 chart: draw on QQQ in the Chart view and it is on QQQ in the Terminal too, at
 any bar size. Drawings are kept in this browser. A point outside the bars a
 chart has loaded (a drawing from a 1Y chart viewed on 3M, or one past the

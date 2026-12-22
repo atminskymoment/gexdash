@@ -199,7 +199,12 @@ def find(bars, *, shift_hours: float, params: PBarParams | None = None,
 
     ``opp`` is the opposite level, the same distance the other way from
     ``ref``; ``opp_time`` and ``opp_days`` say when price got there, if it did
-    before the p-bar ended. ``chance_4h`` and ``opp_chance_4h`` are the chances
+    before the p-bar ended. ``opp_move_4h`` is how far price went against the
+    target in the first four trading hours after the p-bar (the ``soon_bars``
+    after the confirming bar), in % of the way from ``ref`` to ``opp``: 0 if it
+    never went against it, 100 or more if it got there.
+    ``opp_move_4h_price`` is the furthest price, and ``opp_move_4h_partial``
+    true while the four hours are not over. ``chance_4h`` and ``opp_chance_4h`` are the chances
     of a touch in the next four trading hours while open, ``chance_4h_start``
     what it was when the p-bar was confirmed (the same for both sides).
     ``jumpy`` is true when the prices are too erratic to give any chance.
@@ -245,6 +250,7 @@ def find(bars, *, shift_hours: float, params: PBarParams | None = None,
                 "time": str(bars.time[i]), "end_time": None, "chance": None,
                 "opp": ref * ref / tip, "opp_time": None, "opp_days": None,
                 "chance_4h": None, "opp_chance_4h": None,
+                "opp_move_4h": None, "opp_move_4h_price": None, "opp_move_4h_partial": None,
                 "chance_4h_start": travel.chance(tip, ref, travel.sigma(i + 1)),
                 "forming": i + 1 == n - 1 and now_s < last_open + BAR_MINUTES * 60}
         if len(hits):
@@ -265,6 +271,14 @@ def find(bars, *, shift_hours: float, params: PBarParams | None = None,
             item |= {"opp_time": str(bars.time[j]), "opp_days": int(dn[j] - dn[i])}
         elif item["status"] == "open":
             item["opp_chance_4h"] = travel.chance(item["opp"], float(c[-1]), sigma_now)
+        # The first four trading hours: how far normal trading went the other
+        # way, measured like the opposite level's touch above (stray wicks cut
+        # back), so 100% or more there means it was reached in them.
+        first = reach[-s][i + 2:i + 2 + p.soon_bars]
+        if len(first):
+            far = float(first.min() if s > 0 else first.max())
+            item |= {"opp_move_4h": round(100.0 * max(0.0, s * (ref - far)) / (s * (ref - item["opp"])), 1),
+                     "opp_move_4h_price": far, "opp_move_4h_partial": len(first) < p.soon_bars}
         items.append(item)
     return {"items": items, "jumpy": jumpy, "price": float(c[-1]) if n else None,
             "since": str(bars.time[0]) if n else None, "params": asdict(p)}

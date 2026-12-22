@@ -655,7 +655,11 @@ the column means.
 
 Click a ticker to open it on the Chart view with the P-Bars pane on. The two
 shaded columns are the **opposite level**, the same distance the other way from
-where the p-bar opened. **Opposite** is its price. **Opposite 4h** is the chance
+where the p-bar opened. **Opposite** is its price. **First 4h** is how far
+price went against the target in the first four trading hours after the p-bar,
+as a share of the way to the opposite level: *62%* means it got 62% of the way
+there, *100%* or more that it reached it, and *so far* that those hours are not
+over yet. Point at it for the prices. **Opposite 4h** is the chance
 of reaching it in the next four trading hours, or, once price has been there,
 when: *hit same day* or *hit in 3 days*, counted in trading days after the
 p-bar printed. Point at it for the time. The p-bar stays open either way: of

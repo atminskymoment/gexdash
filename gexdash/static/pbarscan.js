@@ -45,6 +45,9 @@ const PS_TIPS = {
               "expires and leaves this table.",
   Opposite: "The opposite level: as far from where the p-bar opened (the close after the wick) as the " +
             "target, the other way.",
+  "First 4h": "How far price went against the target in the first 4 trading hours after the p-bar, " +
+              "as % of the way to the opposite level. 100% or more: it got there in those hours. " +
+              "“So far”: the 4 hours are not over yet.",
   "Opposite 4h": "The chance price reaches the opposite level in the next 4 trading hours. Once it has, " +
                  "this says when instead: the same day, or how many trading days after the p-bar printed. " +
                  "The p-bar stays open either way.",
@@ -228,7 +231,8 @@ function psTableMarkup(rows, by, min) {
   // [label, description, classes]; the opposite level's two columns are shaded as one band.
   const head = [["", "", "ps-flag"], ["Stock"], ["Side"], ["Target", , "num"], ["Last", , "num"],
     ["To target", , "num"], ["Opened"], ["Open for", , "num"], [mine.label, mine.tip, "num"],
-    [theirs.label, theirs.tip, "num"], ["Opposite", , "num ps-opp"], ["Opposite 4h", , "num ps-opp"], ["Note"]];
+    [theirs.label, theirs.tip, "num"], ["Opposite", , "num ps-opp"], ["First 4h", , "num ps-opp"],
+    ["Opposite 4h", , "num ps-opp"], ["Note"]];
   const th = head.map(([h, tip = PS_TIPS[h], cls]) =>
     `<th${cls ? ` class="${cls}"` : ""}>${esc(h)}${tip ? psInfo(tip) : ""}</th>`).join("");
   const body = rows.map((r) => {
@@ -248,10 +252,27 @@ function psTableMarkup(rows, by, min) {
       `<td class="num ps-main">${psChance(r[by])}</td>` +
       `<td class="num">${psChance(r[other])}</td>` +
       `<td class="num ps-opp">${Number.isFinite(r.opp) ? techPx(r.opp) : "—"}</td>` +
+      `<td class="num ps-opp">${psFirst4h(r)}</td>` +
       `<td class="num ps-opp">${r.went_opposite ? psWentOpposite(r) : psChance(r.opp_chance_4h)}</td>` +
       `<td class="muted">${esc(tag)}</td></tr>`;
   }).join("");
   return `<table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+/** "62%": how far price went against the target in the first four trading
+ *  hours after the p-bar, as % of the way to the opposite level, with the
+ *  prices on hover; "so far" while those hours are still running. */
+function psFirst4h(r) {
+  const v = r.opp_move_4h;
+  if (!Number.isFinite(v)) return "—";
+  const against = r.side === "up" ? "below" : "above";
+  const tip = (v === 0
+    ? `In the first 4 trading hours after the p-bar, price never went ${against} where it opened, ${techPx(r.ref)}.`
+    : `In the first 4 trading hours after the p-bar, price went as far as ${techPx(r.opp_move_4h_price)}: ` +
+      `${Math.round(v)}% of the way from where it opened, ${techPx(r.ref)}, to the opposite level, ${techPx(r.opp)}.` +
+      (v >= 100 ? " It got there in those hours." : "")) +
+    (r.opp_move_4h_partial ? " The 4 hours are not over yet." : "");
+  return `<span data-tip="${esc(tip)}">${Math.round(v)}%${r.opp_move_4h_partial ? ' <span class="muted">so far</span>' : ""}</span>`;
 }
 
 /** When price got to the opposite level: "hit same day", "hit in 3 days"

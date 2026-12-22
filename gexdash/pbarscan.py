@@ -97,7 +97,8 @@ def rows(symbol: str, block: dict) -> list[dict]:
     ``left`` is the move from the last price to the target and ``left_pct``
     the same in % of that price; ``went_opposite`` is true when price has
     already run the same distance the other way (to ``opp``), at ``opp_time``,
-    ``opp_days`` trading days after the p-bar. The rest is the p-bar as
+    ``opp_days`` trading days after the p-bar; ``opp_move_4h`` is how far it
+    went that way in the first four hours. The rest is the p-bar as
     ``pbars.find`` gave it.
     """
     price = block.get("price")
@@ -115,6 +116,8 @@ def rows(symbol: str, block: dict) -> list[dict]:
             "chance_4h": p["chance_4h"], "chance_4h_start": p["chance_4h_start"],
             "opp": p["opp"], "opp_chance_4h": p["opp_chance_4h"],
             "went_opposite": p["opp_time"] is not None, "opp_time": p["opp_time"], "opp_days": p["opp_days"],
+            "opp_move_4h": p["opp_move_4h"], "opp_move_4h_price": p["opp_move_4h_price"],
+            "opp_move_4h_partial": p["opp_move_4h_partial"],
         })
     return out
 
@@ -137,7 +140,8 @@ def stale_rows(symbol: str, stored: list[dict]) -> list[dict]:
             "chance_4h": p["chance_4h"], "chance_4h_start": p["chance_4h_start"],
             "opp": p["opp"], "opp_chance_4h": p["opp_chance_4h"],
             "went_opposite": p["opp_time"] is not None, "opp_time": p["opp_time"],
-            "opp_days": None,                       # not stored
+            "opp_days": None, "opp_move_4h": None,  # not stored
+            "opp_move_4h_price": None, "opp_move_4h_partial": None,
             "stale": True, "as_of": p["last_seen"],
         })
     return out

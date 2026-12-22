@@ -512,6 +512,7 @@ and indexed to the chart's bars.
     "end_time": null, "chance": 20.7, "forming": false,
     "opp": 663.62, "opp_time": "2026-12-17T16:45:00", "opp_days": 0,  // the same distance the other way
     "chance_4h": 0.6, "opp_chance_4h": null, "chance_4h_start": 9.6,
+    "opp_move_4h": 104.3, "opp_move_4h_price": 664.17, "opp_move_4h_partial": false,
     "i": 840, "end_i": 1436      // slots in `time`; i is -1 for one from before the window
   }],
   "jumpy": false,                // true: prices too erratic, so every chance is null
@@ -523,7 +524,13 @@ and indexed to the chart's bars.
 left, from distance, volatility and time. `chance_4h` and `opp_chance_4h` are
 the chances of touching `tip` and `opp` in the next four trading hours (null
 once ended; `opp_chance_4h` also once `opp` was reached), and `chance_4h_start`
-is what both were when the p-bar was confirmed. `forming` is true until the bar that
+is what both were when the p-bar was confirmed. `opp_move_4h` is how far price
+went against the target in the first four trading hours after the p-bar (the 48
+five-minute bars after the confirming one), in % of the way from `ref` to `opp`:
+0 if it never went that way, 100 or more if it reached `opp`. Like the touches,
+it is measured on normal trading, with stray wicks cut back.
+`opp_move_4h_price` is the furthest price, and `opp_move_4h_partial` is true
+while those four hours are still running. `forming` is true until the bar that
 confirms the p-bar has closed.
 
 ## `GET /api/playbook`
@@ -766,15 +773,17 @@ curl "http://127.0.0.1:8420/api/pbars/scan"
             "move": -3.93, "time": "2026-12-18T21:10:00", "days": 0, "forming": false,
             "chance": 94.1, "chance_4h": 38.3, "chance_4h_start": 40.2,
             "opp": 1043.74, "opp_chance_4h": 28.4, "went_opposite": false,
-            "opp_time": null, "opp_days": null}],
+            "opp_time": null, "opp_days": null,
+            "opp_move_4h": 37.6, "opp_move_4h_price": 1041.28, "opp_move_4h_partial": false}],
  "rules": [{"key": "pbar_scan", "…": "…"}], "notes": [], "params": {"…": "…"}}
 ```
 
 `items` holds open p-bars only, highest `chance` (by day 10) first, with no
 chance last; the fields are the [`pbars` block](#the-pbars-block)'s.
 `went_opposite` is true once price has reached `opp`, at `opp_time`,
-`opp_days` trading days after the p-bar (null on a stored row, which does not
-keep the count). A stock whose fetch fails,
+`opp_days` trading days after the p-bar, and `opp_move_4h` is how far it went
+that way in the first four hours (all three null on a stored row, which does
+not keep them). A stock whose fetch fails,
 for any reason, is in `symbols` with `ok: false` and the reason; the rest still
 scan. If the reason is the Schwab login, the other stocks are not fetched:
 they would fail the same way, and each carries the same reason.

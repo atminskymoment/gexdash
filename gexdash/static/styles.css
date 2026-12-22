@@ -134,6 +134,9 @@
   --hours-pre: rgba(98, 80, 214, 0.10);
   --hours-post: rgba(237, 161, 0, 0.15);
   --hours-overnight: rgba(23, 23, 23, 0.14);
+  /* P-Bars view: the opposite level's columns. Over the surface, a hovered
+     row and a highlighted one it stays 4.8-5.0 OKLab ΔE apart (dark 6.8-8.1). */
+  --opp-band: rgba(98, 80, 214, 0.10);
 
   /* Drawings: one ink, the theme's own blue, so they read as annotation
      over any series. Multi-level tools add the series tokens, labelled. */
@@ -220,6 +223,7 @@
     --hours-pre: rgba(144, 133, 233, 0.13);
     --hours-post: rgba(201, 133, 0, 0.09);
     --hours-overnight: rgba(250, 250, 250, 0.12);
+    --opp-band: rgba(144, 133, 233, 0.15);
   }
 }
 
@@ -281,6 +285,7 @@
   --hours-pre: rgba(144, 133, 233, 0.13);
   --hours-post: rgba(201, 133, 0, 0.09);
   --hours-overnight: rgba(250, 250, 250, 0.12);
+  --opp-band: rgba(144, 133, 233, 0.15);
 }
 
 * { box-sizing: border-box; }
@@ -1121,11 +1126,14 @@ body[data-view="pbars"] .search { visibility: hidden; }
 }
 .ps-table td { padding: 5px 8px; border-bottom: 1px solid var(--gridline); white-space: nowrap; }
 .ps-table .num { text-align: right; }
-.ps-table tr.ps-likely td { background: var(--tone-success-bg); }
+.ps-table tr.ps-likely td { background-color: var(--tone-success-bg); }
 .ps-table tr.ps-likely td.ps-main { color: var(--tone-success-fg); font-weight: 700; }
 .ps-table tr.ps-stale td { opacity: 0.6; }
 .ps-table tr.ps-stale td:last-child { opacity: 1; font-style: italic; }
-.ps-table tr:hover td { background: var(--glow); }
+.ps-table tr:hover td { background-color: var(--glow); }
+/* The opposite level's columns: a band laid over whatever the row's own
+   background is (plain, highlighted or hovered), so both still show. */
+.ps-table .ps-opp { background-image: linear-gradient(var(--opp-band), var(--opp-band)); }
 .ps-flag { width: 1%; }
 .ps-flag .badge { height: 18px; font-size: 10.5px; }
 .ps-sym {
@@ -1134,6 +1142,14 @@ body[data-view="pbars"] .search { visibility: hidden; }
 .ps-sym:hover { text-decoration: underline; }
 .ps-name { margin-left: 6px; font-size: 11px; }
 .ps-err { color: var(--tone-danger-fg); }
+/* Column descriptions: a circled "i" after each header, its text shown on
+   hover or keyboard focus by the tooltip (ui.js). */
+.ps-info { display: inline-flex; vertical-align: -2px; margin-left: 4px; color: var(--text-muted); cursor: help; border-radius: 50%; }
+.ps-info svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+.ps-info svg .dot { fill: currentColor; stroke: none; }
+.ps-info:hover, .ps-info:focus-visible { color: var(--text-primary); }
+.ps-info:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ps-table td [data-tip] { cursor: help; }
 
 /* The index chart. */
 .vix-ix-legend { min-height: 58px; font-size: 11.5px; line-height: 1.55; font-variant-numeric: tabular-nums; }

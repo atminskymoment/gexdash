@@ -68,7 +68,8 @@ def test_rows_are_the_open_pbars_with_the_move_left_from_the_last_price():
     assert (r["symbol"], r["side"], r["price"]) == ("AAPL", "down", b["price"])
     assert r["left"] == pytest.approx(r["tip"] - b["price"]) and r["left"] < 0
     assert r["left_pct"] == pytest.approx(100 * r["left"] / b["price"])
-    assert r["went_opposite"] is False and 1 <= r["chance"] <= 99
+    assert r["went_opposite"] is False and r["opp_time"] is None and r["opp_days"] is None
+    assert r["opp"] == pytest.approx(r["ref"] ** 2 / r["tip"]) and 1 <= r["chance"] <= 99
 
 
 def test_no_rows_without_a_price():
@@ -389,6 +390,48 @@ eq((html.match(/class="ps-likely"/g) || []).length, 2, "the two at 70%");
 ok(html.includes("≥ 60%"), "the badge names the threshold");
 ok(html.includes('data-sym="GS"') && html.includes("55%"), "the rest still listed");
 ok(psTableMarkup([R({ went_opposite: true })], "chance", 50).includes("went opposite first"), "opposite reached");
+""")
+
+
+def test_js_every_header_but_the_flag_has_an_info_icon_with_its_description():
+    run_js("""
+for (const by of ["chance", "chance_4h"]) {
+  const html = psTableMarkup([R({})], by, 50);
+  const heads = [...html.matchAll(/<th[^>]*>(.*?)<.th>/g)].map((m) => m[1]);
+  eq(heads.length, 13, "thirteen columns");
+  ok(!heads[0].includes("ps-info"), "the flag column has none");
+  heads.slice(1).forEach((h, n) => ok(/class="ps-info"[^>]*data-tip="[^"]{20,}"/.test(h), `column ${n + 1}: ${h}`));
+  ok(heads[8].startsWith(PS_BY.find((b) => b.key === by).label), "the ranking chance comes first");
+  ok(heads[8].includes(esc(PS_BY.find((b) => b.key === by).tip)), "with its own description");
+  ok(heads[10].startsWith("Opposite<") && heads[11].startsWith("Opposite 4h<"), "the opposite level's two columns");
+  ok(heads[12].startsWith("Note"), "the tag column is named");
+}
+""")
+
+
+def test_js_the_opposite_level_is_listed_and_its_two_columns_shaded_as_one_band():
+    run_js("""
+const html = psTableMarkup([R({})], "chance", 50);
+eq((html.match(/<th class="num ps-opp">/g) || []).length, 2, "two shaded headers");
+eq((html.match(/<td class="num ps-opp">/g) || []).length, 2, "two shaded cells a row");
+ok(html.includes(`<td class="num ps-opp">${techPx(90.91)}</td>`), "the opposite level's price");
+ok(html.includes('<td class="num ps-opp">18%</td>'), "not hit: its 4-hour chance");
+""")
+
+
+def test_js_a_hit_opposite_level_says_in_how_many_trading_days():
+    run_js("""
+const hit = (o) => psTableMarkup([R({ went_opposite: true, opp: 90.91, opp_time: "2026-12-16T15:05:00", ...o })], "chance", 50);
+const when = techStamp("2026-12-16T15:05:00", "5m");
+const h1 = hit({ opp_days: 1 });
+ok(h1.includes(">hit in 1 day<") && !h1.includes(">reached<"), "one day");
+ok(h1.includes(esc(`Price reached the opposite level, ${techPx(90.91)}, at ${when}, 1 trading day after the p-bar printed, before the target.`)), h1);
+ok(hit({ opp_days: 3 }).includes(">hit in 3 days<"), "days");
+const h0 = hit({ opp_days: 0 });
+ok(h0.includes(">hit same day<") && h0.includes("the day the p-bar printed, before"), "same day");
+// A stored row keeps no count, and may have no time either: no stray commas.
+const bare = psTableMarkup([R({ went_opposite: true, opp: 90.91, opp_days: null })], "chance", 50);
+ok(bare.includes(">hit<") && bare.includes(esc(`the opposite level, ${techPx(90.91)}, before the target.`)), bare);
 """)
 
 

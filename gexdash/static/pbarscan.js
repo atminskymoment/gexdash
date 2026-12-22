@@ -22,11 +22,41 @@ const PS_GROUPS = [
   { key: "ndx", label: "Nasdaq-100 top 25" },
   { key: "dow", label: "Dow 30" },
 ];
-/** The two chances a p-bar carries, and what each is called here. */
+/** The two chances a p-bar carries, what each is called here, and the
+ *  description its column header's info icon gives. */
 const PS_BY = [
-  { key: "chance", label: "By day 10", phrase: "by day 10", title: "Chance of a touch in the trading days the p-bar has left" },
-  { key: "chance_4h", label: "Next 4 hours", phrase: "in the next 4 hours", title: "Chance of a touch in the next four trading hours" },
+  { key: "chance", label: "By day 10", phrase: "by day 10", title: "Chance of a touch in the trading days the p-bar has left",
+    tip: "The chance price touches the target in the trading days left of the 10, from distance, volatility " +
+         "and time only. Prices that far away are reached about as often, so it is not an edge." },
+  { key: "chance_4h", label: "Next 4 hours", phrase: "in the next 4 hours", title: "Chance of a touch in the next four trading hours",
+    tip: "The chance price touches the target in the next 4 trading hours, from distance, how far this " +
+         "stock usually moves at this time of day, its volatility now and how busy its last 20 bars were." },
 ];
+/** What each other column means, for its header's info icon. */
+const PS_TIPS = {
+  Stock: "Click a stock to open it on the Chart view with the P-Bars pane on.",
+  Side: "Up: the target is above the price, from a long upper wick. Down: below, from a long lower wick.",
+  Target: "The wick's tip: the price the p-bar calls for. Once normal trading reaches it the p-bar is " +
+          "closed and leaves this table.",
+  Last: "The latest price: the close of the stock's last 5-minute bar.",
+  "To target": "How far price has to move to reach the target, in points and in % of the last price.",
+  Opened: "When the p-bar printed: the time of its 5-minute candle.",
+  "Open for": "Trading days since the p-bar printed. If the target is not reached by day 10, the p-bar " +
+              "expires and leaves this table.",
+  Opposite: "The opposite level: as far from where the p-bar opened (the close after the wick) as the " +
+            "target, the other way.",
+  "Opposite 4h": "The chance price reaches the opposite level in the next 4 trading hours. Once it has, " +
+                 "this says when instead: the same day, or how many trading days after the p-bar printed. " +
+                 "The p-bar stays open either way.",
+  Note: "Confirming: the bar after the wick has not closed yet. Went opposite first: price reached the " +
+        "opposite level before the target. Stored: the stock did not load; the row is from the last scan that had it.",
+};
+/** A small circled "i" whose tooltip (ui.js) describes a column. Focusable,
+ *  so the keyboard shows it too, and labelled for screen readers. */
+const psInfo = (text) =>
+  `<span class="ps-info" tabindex="0" role="img" aria-label="${esc(text)}" data-tip="${esc(text)}" data-tip-side="bottom">` +
+  '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6.6"/>' +
+  '<path d="M8 7.3v4"/><circle class="dot" cx="8" cy="4.9" r="0.9"/></svg></span>';
 /** Highlight thresholds. The 4-hour chance rarely passes 50%, so lower ones
  *  are offered too. */
 const PS_MINS = [30, 40, 50, 60, 70, 80];
@@ -194,9 +224,13 @@ function psTabs() {
 /** The table's markup for `rows` (already sorted). */
 function psTableMarkup(rows, by, min) {
   const other = by === "chance" ? "chance_4h" : "chance";
-  const head = ["", "Stock", "Side", "Target", "Last", "To target", "Opened", "Open for",
-    PS_BY.find((b) => b.key === by).label, PS_BY.find((b) => b.key === other).label, "Opposite 4h", ""];
-  const th = head.map((h, n) => `<th${n >= 3 && n !== 6 && n !== 11 ? ' class="num"' : ""}>${esc(h)}</th>`).join("");
+  const mine = PS_BY.find((b) => b.key === by), theirs = PS_BY.find((b) => b.key === other);
+  // [label, description, classes]; the opposite level's two columns are shaded as one band.
+  const head = [["", "", "ps-flag"], ["Stock"], ["Side"], ["Target", , "num"], ["Last", , "num"],
+    ["To target", , "num"], ["Opened"], ["Open for", , "num"], [mine.label, mine.tip, "num"],
+    [theirs.label, theirs.tip, "num"], ["Opposite", , "num ps-opp"], ["Opposite 4h", , "num ps-opp"], ["Note"]];
+  const th = head.map(([h, tip = PS_TIPS[h], cls]) =>
+    `<th${cls ? ` class="${cls}"` : ""}>${esc(h)}${tip ? psInfo(tip) : ""}</th>`).join("");
   const body = rows.map((r) => {
     const likely = psLikely(r, by, min);
     const tag = r.stale ? `stored, as of ${techStamp(r.as_of, "5m")}`
@@ -213,10 +247,25 @@ function psTableMarkup(rows, by, min) {
       `<td class="num">${r.days === 0 ? "<1 day" : `${r.days} day${r.days === 1 ? "" : "s"}`}</td>` +
       `<td class="num ps-main">${psChance(r[by])}</td>` +
       `<td class="num">${psChance(r[other])}</td>` +
-      `<td class="num">${r.went_opposite ? "reached" : psChance(r.opp_chance_4h)}</td>` +
+      `<td class="num ps-opp">${Number.isFinite(r.opp) ? techPx(r.opp) : "—"}</td>` +
+      `<td class="num ps-opp">${r.went_opposite ? psWentOpposite(r) : psChance(r.opp_chance_4h)}</td>` +
       `<td class="muted">${esc(tag)}</td></tr>`;
   }).join("");
   return `<table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+/** When price got to the opposite level: "hit same day", "hit in 3 days"
+ *  (trading days after the p-bar), or "hit" for a stored row, which does not
+ *  keep the count. Where and when on hover. */
+function psWentOpposite(r) {
+  const d = r.opp_days;
+  const text = !Number.isFinite(d) ? "hit" : d === 0 ? "hit same day" : `hit in ${d} day${d === 1 ? "" : "s"}`;
+  const tip = [`Price reached the opposite level, ${techPx(r.opp)}`,
+    r.opp_time ? `at ${techStamp(r.opp_time, "5m")}` : "",
+    Number.isFinite(d) ? (d === 0 ? "the day the p-bar printed" : `${d} trading day${d === 1 ? "" : "s"} after the p-bar printed`) : "",
+  ].filter(Boolean).join(", ") + ", before the target. The p-bar stays open until the target is reached " +
+    "or 10 trading days pass.";
+  return `<span data-tip="${esc(tip)}">${text}</span>`;
 }
 
 const psName = (sym) => ps.data?.symbols?.find((s) => s.symbol === sym)?.name || "";

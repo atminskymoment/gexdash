@@ -64,7 +64,9 @@ RULE: dict[str, str] = {
     "key": "pbar_scan", "name": "P-Bars scan",
     "text": "Every open p-bar of QQQ, SPY, the 25 largest Nasdaq-100 holdings and the 30 Dow stocks "
             f"(stock lists as of {LISTS_AS_OF}), found on each one's 5-minute extended-hours bars as on the Chart "
-            "view. A row is highlighted when its chance is at least the threshold chosen. The chance "
+            "view. Only open p-bars are listed: one leaves the table once normal trading reaches its "
+            "target (closed) or 10 trading days pass (expired), and the Chart view's P-Bars pane shows "
+            "it from then on. A row is highlighted when its chance is at least the threshold chosen. The chance "
             "is distance, volatility and time only: a high one means the target is near for that "
             "stock, not that the wick pulls price there.",
 }
@@ -94,7 +96,8 @@ def rows(symbol: str, block: dict) -> list[dict]:
 
     ``left`` is the move from the last price to the target and ``left_pct``
     the same in % of that price; ``went_opposite`` is true when price has
-    already run the same distance the other way. The rest is the p-bar as
+    already run the same distance the other way (to ``opp``), at ``opp_time``,
+    ``opp_days`` trading days after the p-bar. The rest is the p-bar as
     ``pbars.find`` gave it.
     """
     price = block.get("price")
@@ -111,7 +114,7 @@ def rows(symbol: str, block: dict) -> list[dict]:
             "days": p["days"], "forming": p["forming"], "chance": p["chance"],
             "chance_4h": p["chance_4h"], "chance_4h_start": p["chance_4h_start"],
             "opp": p["opp"], "opp_chance_4h": p["opp_chance_4h"],
-            "went_opposite": p["opp_time"] is not None,
+            "went_opposite": p["opp_time"] is not None, "opp_time": p["opp_time"], "opp_days": p["opp_days"],
         })
     return out
 
@@ -133,6 +136,8 @@ def stale_rows(symbol: str, stored: list[dict]) -> list[dict]:
             "days": p["days"], "forming": False, "chance": p["chance"],
             "chance_4h": p["chance_4h"], "chance_4h_start": p["chance_4h_start"],
             "opp": p["opp"], "opp_chance_4h": p["opp_chance_4h"],
-            "went_opposite": p["opp_time"] is not None, "stale": True, "as_of": p["last_seen"],
+            "went_opposite": p["opp_time"] is not None, "opp_time": p["opp_time"],
+            "opp_days": None,                       # not stored
+            "stale": True, "as_of": p["last_seen"],
         })
     return out

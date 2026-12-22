@@ -648,9 +648,19 @@ pane finds it.
 
 ![The P-Bars view on live data, rows at 50% or more highlighted](images/pbars-view.png)
 
-Click a ticker to open it on the Chart view with the P-Bars pane on.
-**Opposite 4h** is the chance of reaching the same distance the other way;
-*reached* means price has already been there.
+Only open p-bars are listed. One leaves the table once normal trading reaches
+its target (closed) or 10 trading days pass (expired); the Chart view's P-Bars
+pane shows it from then on. Point at the **ⓘ** beside a column's name for what
+the column means.
+
+Click a ticker to open it on the Chart view with the P-Bars pane on. The two
+shaded columns are the **opposite level**, the same distance the other way from
+where the p-bar opened. **Opposite** is its price. **Opposite 4h** is the chance
+of reaching it in the next four trading hours, or, once price has been there,
+when: *hit same day* or *hit in 3 days*, counted in trading days after the
+p-bar printed. Point at it for the time. The p-bar stays open either way: of
+the 195 stored p-bars that went to the opposite level first (from 9 November to
+22 December 2026), 172 still reached the target within 10 trading days.
 
 A stock whose prices only jump between quotes (thin extended hours) gets no
 chance; it is named under the table and its rows are listed last. Stocks that

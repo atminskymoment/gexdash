@@ -765,13 +765,16 @@ curl "http://127.0.0.1:8420/api/pbars/scan"
             "left": -4.44, "left_pct": -0.43,       // tip - price, and in % of price
             "move": -3.93, "time": "2026-12-18T21:10:00", "days": 0, "forming": false,
             "chance": 94.1, "chance_4h": 38.3, "chance_4h_start": 40.2,
-            "opp": 1043.74, "opp_chance_4h": 28.4, "went_opposite": false}],
+            "opp": 1043.74, "opp_chance_4h": 28.4, "went_opposite": false,
+            "opp_time": null, "opp_days": null}],
  "rules": [{"key": "pbar_scan", "…": "…"}], "notes": [], "params": {"…": "…"}}
 ```
 
 `items` holds open p-bars only, highest `chance` (by day 10) first, with no
 chance last; the fields are the [`pbars` block](#the-pbars-block)'s.
-`went_opposite` is true once price has reached `opp`. A stock whose fetch fails,
+`went_opposite` is true once price has reached `opp`, at `opp_time`,
+`opp_days` trading days after the p-bar (null on a stored row, which does not
+keep the count). A stock whose fetch fails,
 for any reason, is in `symbols` with `ok: false` and the reason; the rest still
 scan. If the reason is the Schwab login, the other stocks are not fetched:
 they would fail the same way, and each carries the same reason.

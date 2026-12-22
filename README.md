@@ -152,6 +152,12 @@ So the chain is fetched **once a day** and spot **streams**. That split is the
 whole architecture. Metrics needing a live trade feed are rendered as explicit
 placeholders with the reason — never as a plausible-looking number.
 
+Spot is the latest trade Schwab quotes. For ETFs and stocks with 24-hour
+trading (QQQ, SPY and others), that includes the overnight session from 20:00
+to 04:00 ET, which Schwab's quote keeps apart from the regular last price. So
+overnight, spot and the exposure re-priced at it follow the night's trades,
+not the 19:59 print.
+
 | Tile | Status |
 |---|---|
 | GEX / DEX / VANX / CEX / VEX / THEX, walls, flip, max pain, volume POC, level radar | computed |
@@ -384,6 +390,19 @@ its longest range plus about 1,000 bars of warm-up. Where SMMA 200 still
 had too little history at the left edge (4-hour bars), the chart says so.
 The 3M/52W levels come from daily bars on every bar size. Intraday charts
 refresh every 30 seconds, and stop over the weekend.
+
+The **Hours** layer (on by default) shades intraday bars by the ET clock:
+pre-market (04:00–09:30) violet, after hours (16:00–20:00) gold and overnight
+(20:00–04:00) grey; regular hours stay bare. The legend names the phase of
+the bar under the cursor. With **Ext hours** on, ETFs and stocks keep moving
+after 20:00. Schwab's price history serves the current day's bars only from
+07:00 and fills in 20:00–07:00 later (Monday 21 December's were in place by
+03:05 the next morning). So each refresh also reads the last trade from
+Schwab's quote, and bars Schwab has not published are built from those
+trades and kept for two days. They are drawn faded, with no volume, and the
+note under the chart says how many there are; Schwab's own bars replace them
+once published. They are only as complete as the refreshes that saw them: a
+chart opened at 03:00 starts its overnight bars then.
 
 ES and NQ are **adjusted for contract changes** by default, as thinkorswim's
 option of that name does. Before each quarterly roll (the Monday of expiry

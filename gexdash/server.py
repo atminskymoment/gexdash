@@ -53,8 +53,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (
-    autosave, db, cycles, exposure, futures, gamma, instruments, interpretation, pbars, pbarscan, playbook, studies,
-    technicals, vix,
+    autosave, db, cycles, exposure, futures, gamma, instruments, interpretation, livetail, pbars, pbarscan, playbook,
+    studies, technicals, vix,
 )
 from .exposure import EXPIRY_WINDOWS, ExposureConfig
 from .providers import build_provider
@@ -153,6 +153,7 @@ def set_provider(provider: CachedProvider) -> None:
     _provider = provider
     _breadth_cache.clear()
     _tech_cache.clear()
+    livetail.TAPE.clear()
     _vix_quote_cache.clear()
     _play_cache.clear()
     _play_chains.clear()
@@ -576,6 +577,38 @@ async def _tech_bars(inst, source, plan) -> tuple[object, float]:
     return bars, 0.0
 
 
+def _read_last_trade(inst, source) -> None:
+    """Put the symbol's latest trade on the live tape, at most every few
+    seconds (``livetail.MIN_READ_SECONDS``). A provider without
+    ``get_last_trade`` (the mock) or a failed read adds nothing: the chart
+    then shows what the feed has, as before."""
+    read = getattr(source, "get_last_trade", None)
+    if read is None or not livetail.TAPE.due(inst.key):
+        return
+    try:
+        trade = read(inst)
+    except ProviderError as exc:
+        autosave.log.debug("Last trade for %s unavailable: %s", inst.key, exc)
+        return
+    if trade:
+        price, at_ms = trade
+        livetail.TAPE.add(inst.key, at_ms, price)
+
+
+def _live_note(first_stamp: str, count: int) -> str:
+    """The chart note for bars built from the live tape."""
+    start = datetime.fromisoformat(first_stamp).replace(tzinfo=timezone.utc).astimezone(EXCHANGE_TZ)
+    why = ("Schwab's price history serves the current day's bars only from 07:00 ET, and fills in "
+           "20:00-07:00 ET later")
+    if count == 1:
+        return (f"The bar at {start:%H:%M} ET (faded) is built from Schwab's last-trade quotes: {why}. "
+                "It has no volume, and its high and low are only the trades seen at each refresh. "
+                "Schwab's own bar replaces it once published.")
+    return (f"{count} bars from {start:%H:%M} ET (faded) are built from Schwab's last-trade quotes: {why}. "
+            "They have no volume, and their highs and lows are only the trades seen at each refresh. "
+            "Schwab's own bars replace them once published.")
+
+
 async def _astro_block(inst, source, *, bar_stamps, kind: str, minutes: int | None,
                        last_close: float) -> dict:
     """The lunar-solar cycle for one chart (``cycles.py``), or a reason.
@@ -703,6 +736,16 @@ async def api_technicals(
     except _NoBars as exc:
         return {"available": False, "symbol": inst.key, "reason": str(exc)}
 
+    # Trades past what the feed has published (livetail.py): read on every
+    # intraday chart of a stock or ETF, so the tape is filling whichever
+    # session is on screen, and drawn on extended-hours charts. Futures bars
+    # come live from the feed around the clock.
+    live = livetail.NONE
+    if iv.intraday and not inst.is_future:
+        await asyncio.to_thread(_read_last_trade, inst, source)
+        if kind == "eth":
+            bars, live = livetail.extend(bars, livetail.TAPE.trades(inst.key))
+
     daily = None
     if iv.intraday:
         if iv.minutes != iv.native:
@@ -771,6 +814,9 @@ async def api_technicals(
             studies.evaluate_for_chart, study_ids, bars, first=first,
             aggregation_ms=_aggregation_ms(iv),
         )
+    payload["live_bars"] = livetail.live_indices(payload["time"], live, iv.minutes or 0)
+    if payload["live_bars"]:
+        notes.append(_live_note(payload["time"][payload["live_bars"][0]], len(payload["live_bars"])))
     payload.update({
         "available": True,
         "symbol": inst.key,

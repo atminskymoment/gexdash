@@ -35,7 +35,9 @@
  * `vams.state` / `vams.check` (+1 / 0 / -1). Missing values are null. Not per
  * bar: `signals` and `supertrend.signals` ({i, type, price}), `ranges` and
  * `current_range` (start/end/high/low), `levels`, `vams.current`, `profile`
- * (edges, up, down, poc), `session_breaks` / `session_labels`, `rolls`,
+ * (edges, up, down, poc), `session_breaks` / `session_labels`, `hours`
+ * (runs of pre-market, after-hours and overnight bars, for the shading),
+ * `live_bars` (bars built from last-trade quotes, drawn faded), `rolls`,
  * `rules`, `notes` and `caps`. Every index is into the displayed window, not
  * the longer history the indicators were computed over.
  *
@@ -132,14 +134,38 @@ const tech = {
     astro: false,
     // The P-Bars pane (pbars.js), also fetched only while on.
     pbars: true,
+    // Pre-market, after-hours and overnight shading on intraday bars.
+    hours: true,
   },
 };
 
 const TECH_LAYERS = [
   ["smma", "SMMA"], ["ema", "EMA 9"], ["bb2", "BB 20/2"], ["bb3", "BB 20/3"],
   ["ranges", "Ranges"], ["levels", "Levels"], ["profile", "Profile"], ["signals", "Signals"],
-  ["supertrend", "Supertrend"], ["pbars", "P-Bars"], ["astro", "Moon/Sun"],
+  ["supertrend", "Supertrend"], ["pbars", "P-Bars"], ["astro", "Moon/Sun"], ["hours", "Hours"],
 ];
+
+/** The shaded parts of the day, as the payload's `hours` runs name them,
+ *  with their ET clock span. Regular hours are not shaded. */
+const TECH_HOURS = {
+  pre: { label: "Pre-market", span: "04:00–09:30 ET" },
+  post: { label: "After hours", span: "16:00–20:00 ET" },
+  overnight: { label: "Overnight", span: "20:00–04:00 ET" },
+};
+
+/** The `hours` phase of bar i ("pre", "post", "overnight"), or null in
+ *  regular hours and on daily and weekly bars. */
+function techHoursAt(d, i) {
+  const run = (d.hours || []).find((r) => i >= r.start && i < r.end);
+  return run ? run.phase : null;
+}
+
+/** Whether bar i was built from last-trade quotes (server livetail.py). */
+function techIsLive(d, i) {
+  if (!d.live_bars?.length) return false;
+  if (!d._liveSet) d._liveSet = new Set(d.live_bars);
+  return d._liveSet.has(i);
+}
 
 /* Colours are role tokens defined in styles.css for light and dark. The five
  * average hues were run through the palette validator against both surfaces. */
@@ -327,8 +353,12 @@ function initTechnicals() {
 
   $("tech-symbols").innerHTML = TECH_SYMBOLS
     .map((s) => `<button role="tab" data-sym="${s}">${s}</button>`).join("");
+  const layerTip = {
+    hours: "Shade intraday bars by the ET clock: pre-market 04:00–09:30 violet, " +
+      "after hours 16:00–20:00 gold, overnight 20:00–04:00 grey",
+  };
   $("tech-layers").innerHTML = TECH_LAYERS
-    .map(([k, label]) => `<button data-layer="${k}">${label}</button>`).join("");
+    .map(([k, label]) => `<button data-layer="${k}"${layerTip[k] ? ` data-tip="${layerTip[k]}"` : ""}>${label}</button>`).join("");
 
   $("tech-symbols").querySelectorAll("button").forEach((b) =>
     b.addEventListener("click", () => {
@@ -836,10 +866,25 @@ function renderTechnicals() {
   }
   const py = (v) => pBot - ((v - yLo) / (yHi - yLo)) * (pBot - pTop);
 
+  // Time-of-day shading, behind everything and down through every pane.
+  // Drawn before the price pane's markup starts, so a set price scale's clip
+  // leaves it whole.
+  if (tech.layers.hours) {
+    (d.hours || []).forEach((r) => {
+      if (r.end <= lo || r.start >= hb) return;
+      const x0 = Math.max(x(Math.max(r.start, lo)) - bw / 2, padL);
+      const x1 = Math.min(x(Math.min(r.end, hb) - 1) + bw / 2, right);
+      if (x1 - x0 < 0.5) return;
+      parts.push(`<rect class="hours-band ${r.phase}" x="${x0.toFixed(1)}" y="${pTop}" width="${(x1 - x0).toFixed(1)}" height="${(axisTop - pTop).toFixed(1)}"/>`);
+    });
+  }
+
   const step = techStep(yHi - yLo, 8);
   const priceTicks = [];
-  // Where the price pane's markup starts: with a set scale it is clipped to
-  // the pane, so expanded candles never run into the volume pane.
+  // Where the price pane's markup starts: all of it is clipped to the pane.
+  // With a set scale, expanded candles would run into the volume pane; and
+  // zoomed in on auto, the scale fits the bars in view while the volume
+  // profile spans the whole range's prices, so it ran up over the toolbar.
   const priceStart = parts.length;
   // Ticks by integer multiple, not by accumulating `step`: repeated addition
   // drifts, and a tick that should be 0 comes out as -1e-15 and prints "-0.00".
@@ -917,7 +962,7 @@ function renderTechnicals() {
 
   // Candles.
   for (let i = lo; i < hb; i++) {
-    const cls = d.close[i] >= d.open[i] ? "candle-up" : "candle-dn";
+    const cls = `${d.close[i] >= d.open[i] ? "candle-up" : "candle-dn"}${techIsLive(d, i) ? " live" : ""}`;
     const cx = x(i).toFixed(1);
     parts.push(`<line class="wick ${cls}" x1="${cx}" x2="${cx}" y1="${py(d.high[i]).toFixed(1)}" y2="${py(d.low[i]).toFixed(1)}"/>`);
     const yo = py(d.open[i]), yc = py(d.close[i]);
@@ -1040,11 +1085,14 @@ function renderTechnicals() {
   }
   techPlaceTags(tags, pTop, pBot, py);
 
+  // The axis's own labels go after the pane's clip: one on a tick at the
+  // pane's edge sits half outside it.
   const occupied = tags.map((t) => t.ty);
+  const priceLabels = [];
   priceTicks.forEach((v) => {
     const gy = py(v);
     if (!occupied.some((o) => Math.abs(o - gy) < 12)) {
-      parts.push(`<text class="axis-label" x="${right + 6}" y="${(gy + 3).toFixed(1)}">${techPx(v)}</text>`);
+      priceLabels.push(`<text class="axis-label" x="${right + 6}" y="${(gy + 3).toFixed(1)}">${techPx(v)}</text>`);
     }
   });
   tagsOut.push(...techTagMarkup(tags, right, padR));
@@ -1057,10 +1105,8 @@ function renderTechnicals() {
     parts.push(`<text class="level-edge" fill="${l.colour}" x="${right - 4}" y="${ty}" text-anchor="end">${up ? "▲" : "▼"} ${esc(l.label)} ${techPx(l.price)}</text>`);
   });
 
-  if (tech.yRange) {
-    parts.splice(priceStart, 0, `<g clip-path="url(#tech-price-clip)">`);
-    parts.push("</g>");
-  }
+  parts.splice(priceStart, 0, `<g clip-path="url(#tech-price-clip)">`);
+  parts.push("</g>", ...priceLabels);
 
   /* ---------------- volume pane ---------------- */
   const vp = panes.volume;
@@ -1450,10 +1496,13 @@ function techLegendRows(d, i) {
   const sessionName = { rth: "Regular hours", eth: "Extended hours", futures: "Full session" }[d.session];
   const interval = [ivCaps?.label || d.interval, sessionName].filter(Boolean).join(" · ");
 
+  const phase = tech.layers.hours ? techHoursAt(d, i) : null;
   const rows = [
     `<div class="tl-row tl-head"><span class="tl-sym">${esc(d.symbol)}</span>` +
       `<span class="muted">${esc(d.label || "")} · ${interval}</span>` +
       `<span class="tl-when">${techStamp(d.time[i], d.interval)}</span>` +
+      (phase ? `<span class="tl-phase ${phase}" data-tip="${TECH_HOURS[phase].span}"><span class="sw"></span>${TECH_HOURS[phase].label}</span>` : "") +
+      (techIsLive(d, i) ? `<span class="tl-live" data-tip="Built from Schwab's last-trade quotes until Schwab publishes this bar">from quotes</span>` : "") +
       `${item(null, "O", techPx(d.open[i]))}${item(null, "H", techPx(d.high[i]))}` +
       `${item(null, "L", techPx(d.low[i]))}${item(null, "C", techPx(d.close[i]))}` +
       `<span class="tl-chg ${dir}">${chg === null ? "" : `${techSigned(d.close[i] - prev)} (${techSigned(chg)}%)`}</span></div>`,

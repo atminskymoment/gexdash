@@ -122,6 +122,28 @@ def _quote_node(data: dict, symbol: str) -> dict | None:
     return None
 
 
+def _newest_trade(node: dict) -> tuple[float, int] | None:
+    """The latest trade in a ``/quotes`` entry, as (price, epoch ms), or None.
+
+    The ``quote`` block's ``lastPrice`` stops at 20:00 ET. Trades in the
+    overnight session (20:00-04:00 ET, the 24-hour trading thinkorswim shows
+    for QQQ, SPY and other eligible symbols) are in the ``extended`` block
+    instead. Checked 2026-12-22: at 03:07 ET QQQ's ``quote`` last traded
+    Monday 19:59:58 and its ``extended`` block 3 seconds earlier, 0.79%
+    lower, in line with /NQ; at 06:09 ``quote`` was trading again and
+    ``extended`` had stopped at 03:59:56. So this takes whichever block
+    traded last.
+    """
+    best: tuple[float, int] | None = None
+    for block in ("quote", "extended"):
+        fields = node.get(block) or {}
+        price = _clean(fields.get("lastPrice"))
+        at = fields.get("tradeTime")
+        if price and isinstance(at, (int, float)) and at > 0 and (best is None or at > best[1]):
+            best = (price, int(at))
+    return best
+
+
 #: What a futures chain request gets. thinkorswim trades options on futures;
 #: the market-data API does not serve them.
 _FUTURES_CHAIN_REFUSED = (
@@ -484,7 +506,11 @@ class SchwabProvider:
     # ------------------------------------------------------------------
 
     def get_spot(self, instrument: Instrument) -> float:
-        """The quote's ``lastPrice``, else ``mark``, else ``closePrice``.
+        """The latest trade (:func:`_newest_trade`), else the quote's
+        ``lastPrice``, ``mark`` or ``closePrice``.
+
+        So from 20:00 to 04:00 ET, spot -- and the exposure re-priced at it
+        -- follows the overnight session's trades, not the 19:59 print.
 
         Raises :class:`ProviderError` when no quote or no usable price comes
         back, or when the price falls outside the instrument's plausible band.
@@ -493,6 +519,10 @@ class SchwabProvider:
         node = _quote_node(data, instrument.quote_symbol)
         if not node:
             raise ProviderError(f"no quote returned for {instrument.quote_symbol}")
+        newest = _newest_trade(node)
+        if newest:
+            self._assert_plausible(instrument, newest[0], "quote")
+            return newest[0]
         quote = node.get("quote", {})
         for field in ("lastPrice", "mark", "closePrice"):
             value = _clean(quote.get(field))
@@ -500,6 +530,21 @@ class SchwabProvider:
                 self._assert_plausible(instrument, value, "quote")
                 return value
         raise ProviderError(f"no usable price in quote for {instrument.quote_symbol}: {quote}")
+
+    def get_last_trade(self, instrument: Instrument) -> tuple[float, int] | None:
+        """The latest trade Schwab quotes, as (price, epoch milliseconds).
+
+        See :func:`_newest_trade`. None when there is no trade; raises
+        :class:`ProviderError` like :meth:`get_spot`.
+        """
+        data = self._get("/quotes", {"symbols": instrument.quote_symbol})
+        node = _quote_node(data, instrument.quote_symbol)
+        if not node:
+            return None
+        best = _newest_trade(node)
+        if best:
+            self._assert_plausible(instrument, best[0], "last trade")
+        return best
 
     def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
         """Last, open, high and low for a batch of symbols in one /quotes call.

@@ -7,13 +7,17 @@ QQQ, NQ and USO**: GEX, DEX, VANX, CEX, VEX and THEX by strike, the call and
 put walls, the gamma flip, max pain and volume POC, re-priced against live spot
 on every tick. Beside it, a technical chart for **any ticker** (QQQ, SPY, USO,
 ES and NQ are one click away) draws averages, Bollinger bands, Supertrend, a volume profile and written-rule
-signals, from 1-minute to weekly bars. A VIX view puts the VX futures term
-structure beside a VIX1D chart. It runs on your own Schwab data, or on
-synthetic data with no account at all.
+signals, from 1-minute to weekly bars, with your own thinkorswim studies
+beside the built-in ones. A Playbook card reads the greeks by one analyst's
+rules. A VIX view puts the VX futures term structure beside a VIX1D chart,
+Gamma History charts net dealer gamma day by day, and a P-Bars view ranks
+the stray-wick targets of 49 large stocks by their chance of being reached.
+It runs on your own Schwab data, or on synthetic data with no account at all,
+on its own or in Docker with Postgres keeping what it stores.
 
 ![An 18-second preview of GEXDASH](docs/media/gexdash-tour.gif)
 
-**[Watch the narrated tour](docs/media/gexdash-tour.mp4)** (3:04, live data,
+**[Watch the narrated tour](docs/media/gexdash-tour.mp4)** (4:48, live data,
 [subtitles](docs/media/gexdash-tour.srt)) · **[How to use it](docs/how-to-use.md)**
 (install, connect Schwab, every screen explained)
 
@@ -43,11 +47,13 @@ free with a brokerage account.
 > assumptions. The biggest of them, who holds which side of each option, is a
 > guess about positioning nobody publishes. [Why that matters](docs/methodology.md#4-the-dealer-sign-convention).
 
-## Four views
+## Six views
 
-| Terminal | Columns | Chart | VIX Term Structure |
-|---|---|---|---|
-| [![Terminal view](docs/images/terminal.png)](docs/images/terminal.png) | [![Columns view](docs/images/columns.png)](docs/images/columns.png) | [![Chart view](docs/images/chart-daily.png)](docs/images/chart-daily.png) | [![VIX view](docs/images/vix.png)](docs/images/vix.png) |
+| Terminal | Columns | Chart |
+|---|---|---|
+| [![Terminal view](docs/images/terminal.png)](docs/images/terminal.png) | [![Columns view](docs/images/columns.png)](docs/images/columns.png) | [![Chart view](docs/images/chart-daily.png)](docs/images/chart-daily.png) |
+| **VIX Term Structure** | **Gamma History** | **P-Bars** |
+| [![VIX view](docs/images/vix.png)](docs/images/vix.png) | [![Gamma History view](docs/images/gamma-history.png)](docs/images/gamma-history.png) | [![P-Bars view](docs/images/pbars-view.png)](docs/images/pbars-view.png) |
 
 Switch in the sidebar, or link directly with `?view=`. The page follows the
 [AffectUI](https://www.affectui.com/components) design system, recreated in
@@ -55,16 +61,18 @@ plain CSS: a sidebar for the views, a slim top bar with one search for the
 symbol on screen (`/` focuses it), and one toolbar row for the exposure
 settings.
 
-*The first three screenshots use the synthetic provider, so their prices are
-invented. The VIX view never uses it: its numbers are CBOE's, or Schwab's.*
+*The Terminal, Columns and Chart screenshots use the synthetic provider, so
+their prices are invented. The VIX view never uses it: its numbers are
+CBOE's, or Schwab's. Gamma History shows an invented CSV, and P-Bars live
+data, because synthetic prices never leave a stray wick.*
 
 | View | Shape | Use |
 |---|---|---|
-| **Terminal** *(default)* | KPI strip, candlestick chart with GEX levels overlaid, tabbed exposure-by-strike, order flow & bias | Watching one instrument through the session |
+| **Terminal** *(default)* | KPI strip, candlestick chart with GEX levels overlaid, the Playbook card, tabbed exposure-by-strike, order flow & bias | Watching one instrument through the session |
 | **Columns** | Market bias / spot & levels / zone analysis / signal chart, four panels | Reading the whole exposure surface at once |
-| **Chart** | Full-width chart, 1-minute to weekly: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 + 20/3, Supertrend, volume + volume profile, RSI, MACD, VAMS ribbons, ranges and signals | Reading trend and position for QQQ, SPY, USO, ES, NQ |
+| **Chart** | Full-width chart, 1-minute to weekly: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 + 20/3, Supertrend, volume + volume profile, RSI, MACD, VAMS ribbons, ranges and signals, a P-Bars pane, the Playbook in one line, and your own studies | Reading trend and position for any ticker; QQQ, SPY, USO, ES and NQ have tabs |
 | **VIX Term Structure** | The VX futures curve (last, settle, previous close, day range) with VIX9D/VIX/VIX3M/VIX6M/VIX1Y/VIXMO and HV10/20/30 lines, beside daily VIX1D (or VIX9D, VIX, VIX3M, VIX6M) candles with the 200-week average and RSI 14 | Contango or backwardation, and what the shortest-dated vol is doing |
-| **Gamma History** | Net dealer gamma per day since 2011 for SPX (from an imported CSV) and for QQQ (from the chains gexdash has stored), with the latest value marked across the chart | Whether dealers are long or short gamma, and how unusual that is |
+| **Gamma History** | Net dealer gamma per day for SPX and QQQ, from an imported CSV (SPX's runs from 2011) or from the chains gexdash has stored, with the latest value marked across the chart | Whether dealers are long or short gamma, and how unusual that is |
 | **P-Bars** | Every open p-bar of QQQ, SPY, the 25 largest Nasdaq-100 holdings and the 30 Dow stocks in one table, ranked by the chance of a touch by day 10 or in the next 4 hours, with the rows over a chosen threshold highlighted | Which stray-wick targets are near enough to be reached, across 49 tickers at once |
 
 **Any ticker.** Type a symbol into the top bar's search, on any view: `AAPL`, `BRK.B`, `$RUT`, `/CL`. The seven above carry verified
@@ -97,6 +105,19 @@ extremes); anything outside it is refused with its line and column. See
 [how to use](docs/how-to-use.md#your-own-studies-thinkscript) and the
 [API](docs/api.md#user-studies-apistudies).
 
+The **Playbook** card, on the Terminal and in one line above the Chart view,
+reads the greeks by one GEX analyst's rules: four checks on the options that
+expire next (gamma against its flip, delta, vanna with VIX, charm against the
+previous afternoon), a verdict, the first target each way at the largest
+gamma strike in reach, the volume behind the move, and the 61.8–78.6%
+retracement of the year's big swing. Levels are fixed at 09:20 ET; the
+greeks are re-read all day. Its chances come from distance, time and
+volatility, not from the greeks, and the card says so. Charm needs the
+previous day's chain, so while the server runs it saves the SPX, SPY, NDX
+and QQQ chains each trading day, after the open and at 15:20 ET
+(`GEXDASH_SAVE_CHAINS` changes the list; `off` stops it). See
+[how to use](docs/how-to-use.md#playbook).
+
 **The VIX view's curve is end of day.** CBOE's 15-minute delayed quotes,
 which cboe.com's own term-structure chart uses, refuse scripted clients, and
 Schwab does not quote CFE's VX futures. So the curve comes from CBOE's public
@@ -105,9 +126,9 @@ connected, adds the live index lines and today's candle; without it every
 line is CBOE's last close. See [data sources](docs/data-sources.md#vix-view-cboe-end-of-day-files).
 
 Terminal and Columns render the same `/api/exposure` payload and share their
-chart primitives, so the two cannot disagree. Chart reads only
-`/api/technicals` and has its own symbol tabs, so it works for USO, and with no
-option chain loaded at all. The terminal view additionally uses
+chart primitives, so the two cannot disagree. Chart reads `/api/technicals`
+(and `/api/playbook` for its one-line card) and has its own symbol, so it
+works for USO, and with no option chain loaded at all. The terminal view additionally uses
 `/api/history` for candles and `/api/breadth` for market internals. Both are
 **optional** capabilities: a provider that cannot serve them gets a stated
 reason where the panel would be, and everything else is unaffected.
@@ -473,7 +494,9 @@ Schwab serves no past open interest: once a day passes, its chain is gone. So
 gexdash keeps what it fetches: each day's option chain (open interest, IV and
 volume for every contract), net gamma per day, the A/D samples behind the
 breadth line, every p-bar the scan or a chart has found and what became of
-it, your studies and your imported gamma history.
+it, your studies and your imported gamma history. While it runs it also saves
+the SPX, SPY, NDX and QQQ chains each trading day, after the open and at
+15:20 ET, about 3 MB a day.
 
 | | Where it is kept |
 |---|---|
@@ -523,6 +546,8 @@ gexdash/
   vix.py          VIX view: CBOE's VX settlement and history files, index lines, HV, the index chart
   gamma.py        Gamma History view: net gamma per stored chain, and the imported CSV
   playbook.py     Playbook card: an analyst's read of the greeks by rule -- checks, target, volume, zone
+  thinkscript.py  user studies: a parser and interpreter for a safe subset of thinkorswim's thinkScript
+  studies.py      saved studies, and running them over the Chart view's bars
   pbars.py        Chart view: P-Bars pane, stray-wick targets with the day each one closed
   pbarscan.py     P-Bars view: QQQ & SPY, the Nasdaq-100 top 25 and Dow 30 lists, one row per open p-bar
   greeks.py       vectorized Black-Scholes; Black-76 via the q = r identity
@@ -537,11 +562,13 @@ gexdash/
   pgstore.py      the same store in Postgres, plus studies and imported gamma history
   db.py           which store is used (GEXDASH_DATABASE_URL), the one-time local import, its CLI
   crosscheck.py   diff our greeks against the provider's
+  config.py       .env loading; the settings report the /connect page shows
+  oauth_loopback.py  catches the Schwab login's HTTPS redirect locally (autologin)
   server.py       FastAPI + SSE
   providers/      mock (synthetic) and schwab
   static/         dashboard + ui.js + technicals.js + pbars.js + playbook.js + vix.js + gammahist.js + pbarscan.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
 docs/             how-to-use · api · methodology · data-sources · architecture
-  images/         the guide's screenshots (synthetic data)
+  images/         the guide's screenshots (synthetic data, except the VIX and P-Bars ones)
   media/          the narrated tour (MP4 + subtitles) and the README preview GIF
 tests/            greeks · american · exposure · instruments · providers · crosscheck · server
                   · history · bars · technicals · futures · breadth · tz · astro · cycles · symbols · draw · vix · ...
@@ -557,7 +584,7 @@ comfortably inside the 2 s stream interval. `scipy` is not a dependency.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q      # 880 tests, ~25s
+python -m pytest tests/ -q      # 890 tests, ~25s
 ```
 
 The 15 Postgres tests skip unless `GEXDASH_TEST_DATABASE_URL` names a database

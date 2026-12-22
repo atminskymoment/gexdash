@@ -8,9 +8,12 @@ data, and reading every screen.
 ![An 18-second preview of GEXDASH, cut from the narrated tour](media/gexdash-tour.gif)
 
 **Watch the narrated tour:** [gexdash-tour.mp4](media/gexdash-tour.mp4)
-(3:04, with [subtitles](media/gexdash-tour.srt)). The video and the preview
-above use live market data; the screenshots below use the built-in synthetic
-data, so their prices are invented.
+(4:48, with [subtitles](media/gexdash-tour.srt)). The video and the preview
+above use live market data, except the video's Gamma History step, which shows
+an invented file. The screenshots below use the built-in synthetic
+data, so their prices are invented, with three exceptions: the VIX view shows
+CBOE's own figures, and the two P-Bars screenshots use live data, because
+synthetic prices never leave a stray wick.
 
 > **Not trading advice.** GEXDASH is an analysis tool. Every exposure figure
 > rests on an assumption about who holds each side of the trade, which nobody
@@ -24,14 +27,17 @@ data, so their prices are invented.
 4. [Terminal view](#4-terminal-view)
 5. [Columns view](#5-columns-view)
 6. [Chart view](#6-chart-view)
+   · [Price scale](#price-scale) · [P-Bars](#p-bars) · [Playbook](#playbook)
+   · [Your own studies](#your-own-studies-thinkscript) · [Intraday](#intraday)
+   · [Moon and Sun](#moon-and-sun) · [Futures](#futures-and-contract-rolls)
 7. [Drawing on the charts](#7-drawing-on-the-charts)
-   · [VIX Term Structure](#vix-term-structure)
-   · [Gamma History](#gamma-history)
-   · [P-Bars](#p-bars-view)
-8. [Time zone](#8-time-zone)
-9. [Light and dark](#9-light-and-dark)
-10. [Links you can share](#10-links-you-can-share)
-11. [Troubleshooting](#11-troubleshooting)
+8. [VIX Term Structure](#8-vix-term-structure)
+9. [Gamma History](#9-gamma-history)
+10. [P-Bars view](#10-p-bars-view)
+11. [Time zone](#11-time-zone)
+12. [Light and dark](#12-light-and-dark)
+13. [Links you can share](#13-links-you-can-share)
+14. [Troubleshooting](#14-troubleshooting)
 
 ---
 
@@ -131,7 +137,7 @@ exposure is computed.
 | Part | What it does |
 |---|---|
 | **Search** | The symbol of the view on screen: the Terminal and Columns symbol, or the Chart view's own (the VIX view has none, so it is hidden there). Press `/` from anywhere to jump to it. Suggestions list the registered symbols (SPX, SPY, ES, NDX, QQQ, NQ, USO) and ones you typed before; or type any symbol and press Enter: `AAPL`, `BRK.B`, `$RUT` for a cash index, `/CL` for a future. Escape puts back the one on screen. A typed symbol is priced on stated generic specs, shown in the strip; a typed future has charts but no exposure, because its multiplier is unknown. |
-| **Clock and zone tag** | The time in the zone you pick (New York by default). The tag is the [zone picker](#8-time-zone). |
+| **Clock and zone tag** | The time in the zone you pick (New York by default). The tag is the [zone picker](#11-time-zone). |
 | **Phase** | Pre-market, open, after-hours or closed, and the time to the next change, on the exchange's clock. |
 | **Status badge** | **Synthetic data** on the mock provider, otherwise the feed's name. |
 | **◐** | Light or dark. |
@@ -153,7 +159,8 @@ the dealer levels in the middle, exposure by strike beside them.
 
 ![Terminal view, numbered](images/terminal-annotated.png)
 
-1. **Views**, in the sidebar: Terminal, Columns and Chart.
+1. **Views**, in the sidebar: Terminal, Columns, Chart, VIX Term Structure,
+   Gamma History and P-Bars.
 2. **Clock and time-zone picker**, in the top bar.
 3. **Search**, the symbol on screen. Type any ticker; `/` focuses it.
 4. **Expiry, Dealers and Flip**, the toolbar's settings. These change every number on the page:
@@ -172,13 +179,16 @@ the dealer levels in the middle, exposure by strike beside them.
 6. **Exposure tiles.** Net GEX (dollar delta per +1% move in spot), net DEX,
    vanna, charm, the gamma flip, and put/call open interest.
 7. **Range and interval** of the candles, from 1 day to 10 years and 1-minute
-   to monthly. Combinations that can't be served are greyed out.
-8. **Layers.** *Levels* draws the dealer levels; *Fit levels* stretches the
-   price scale to include every level, even far ones; *VWAP*, *Crosshair* and
-   *Readout* toggle what they say. RSI, MACD and ADX/DI toggle the panes
-   underneath, and **Moon/Sun** adds the lunar-solar layer
+   to monthly. Combinations that can't be served are greyed out. Below them,
+   **−**, **+** and **⤢** zoom, and **↕−**, **↕+** and **Auto** scale the
+   price axis.
+8. **Panes and layers.** RSI, MACD and ADX/DI toggle the panes underneath,
+   and **Moon/Sun** adds the lunar-solar layer
    ([below](#moon-and-sun)): its pane, the projected path on daily, weekly
-   and monthly bars, and the Moon in the readout.
+   and monthly bars, and the Moon in the readout. The switches above the
+   chart: *Levels* draws the dealer levels; *Fit levels* stretches the price
+   scale to include every level, even far ones; *VWAP*, *Crosshair* and
+   *Readout* toggle what they say.
 9. **Dealer levels** on the price chart: call wall, put wall, gamma flip, max
    pain, the largest positive and negative gamma strikes, and the volume
    point of control. A level outside the visible range is pinned to the edge
@@ -201,7 +211,11 @@ scales too: [see the Chart view](#price-scale).
 
 ![Crosshair and readout over the price chart](images/terminal-price-panel.png)
 
-Below the chart, a **written reading** puts the current exposure and levels
+Under the price chart, the **[Playbook](#playbook)** card reads the greeks
+by one analyst's rules: four checks, a verdict, a first target each way and
+an extension zone.
+
+Below it, a **written reading** puts the current exposure and levels
 into words, for example "Dealers hedge with the move — trends extend". It is
 produced by a fixed rule set, and it is withheld when the chain carries no
 open interest to read.
@@ -231,7 +245,7 @@ option chain.
 
 ![Chart view, numbered](images/chart-annotated.png)
 
-1. **Symbols.**
+1. **Symbols.** Any other ticker goes in the top bar's search.
 2. **Range and bar size.** Each bar size offers the ranges it can reach:
 
    | Bar size | Ranges |
@@ -247,22 +261,27 @@ option chain.
    1D, 5D and 10D count trading sessions, so 1D before Monday's open is
    Friday's session.
 3. **Layers.** SMMA 20/50/100/200, EMA 9, Bollinger 20/2 and 20/3, ranges,
-   levels, volume profile, signals, Supertrend, P-Bars and Moon/Sun each toggle on and
-   off.
-4. **Zoom.** **−**, **+** and **⤢** (fit time and price). The mouse wheel
-   zooms over the price pane; drag to pan. **»**, in the lower right corner of
-   the price pane while the newest candle is out of view, goes back to it at the
-   same zoom, and the chart then follows new candles. **↕−**, **↕+** and **Auto** scale
-   the price axis ([below](#price-scale)).
-5. **Legend.** Open, high, low, close and change for the bar under the
+   levels, volume profile, signals, Supertrend, [P-Bars](#p-bars) and
+   [Moon/Sun](#moon-and-sun) each toggle on and off.
+4. **Studies** opens [your own indicators](#your-own-studies-thinkscript),
+   and reads **Studies · 2** while two are on. **Profile gap** sets the bars
+   between the newest one and the volume profile (item 12).
+5. **Zoom and price scale.** **−**, **+** and **⤢** (fit time and price).
+   The mouse wheel zooms over the price pane; drag to pan. **↕−**, **↕+** and
+   **Auto** scale the price axis ([below](#price-scale)). **»**, in the lower
+   right corner of the price pane while the newest candle is out of view, goes
+   back to it at the same zoom, and the chart then follows new candles.
+6. **Playbook**, in one line: the verdict, how many greek checks agree and
+   the first target. Click it to open the [whole card](#playbook).
+7. **Legend.** Open, high, low, close and change for the bar under the
    cursor, and the value of every visible line.
-6. **Signals.** BUY, ADD, TRIM and SELL follow one position at a time.
-7. **Bases and breakouts.** A dotted box marks a consolidation base; a close
+8. **Signals.** BUY, ADD, TRIM and SELL follow one position at a time.
+9. **Bases and breakouts.** A dotted box marks a consolidation base; a close
    above it is a Breakout, a close below it a Breakdown.
-8. **Supertrend**, ported line for line from TradingView's script (ATR 10,
-   multiplier 3). Its own Buy and Sell mark each flip.
-9. **3-month and 52-week** highs and lows.
-10. **Volume profile** over the range shown, with its point of control (PoC).
+10. **Supertrend**, ported line for line from TradingView's script (ATR 10,
+    multiplier 3). Its own Buy and Sell mark each flip.
+11. **3-month and 52-week** highs and lows.
+12. **Volume profile** over the range shown, with its point of control (PoC).
     It has its own strip against the price axis. **Profile gap** in the
     toolbar sets how many bars sit between it and the newest bar (or Moon/Sun
     date), from −10 to +10. The default, 10, keeps at least 10 empty bars, so
@@ -271,8 +290,8 @@ option chain.
     behind the profile. The candles never run past the price axis, so on a
     short series a strong negative gap stops where the strip ends. The field
     shows only while Profile is on, and the setting is remembered.
-11. **Price tags** for the last price and every line, colour-matched.
-12. **Lower panes**, continued below.
+13. **Price tags** for the last price and every line, colour-matched.
+14. **Lower panes**, continued below.
 
 ### Price scale
 
@@ -300,11 +319,15 @@ The same rules, as a table, are in the [README](../README.md#the-chart-view).
 
 ### Lower panes
 
-Volume, [P-Bars](#p-bars), RSI 14 with its 30/70 band, MACD 12/26/9, and two
+Volume, [P-Bars](#p-bars), RSI 14 with its 30/70 band, MACD 12/26/9, a pane
+for each of [your own lower studies](#your-own-studies-thinkscript), and two
 VAMS ribbons: the VAMS check bar by bar, and the latched VAMS state. Blue is
 bullish, red bearish, grey no call.
 
-![Volume, RSI, MACD and the VAMS ribbons](images/chart-panes.png)
+![Volume, P-Bars, RSI, MACD, a user study and the VAMS ribbons](images/chart-panes.png)
+
+*Synthetic prices never form a p-bar, so the P-Bars pane above is empty; the
+next section shows it on live data.*
 
 ### P-Bars
 
@@ -321,6 +344,8 @@ centre zero line, at the bar it printed on: **up, blue** for a target above,
   Dots run to the bar where price reached the target, marked **closed day 3**
   (or **3d** where there is little room).
 - **Expired.** Not reached in 10 trading days: the line ends in a ×.
+
+![QQQ on 5-minute bars, live data: two open p-bars below price and two closed ones](images/chart-pbars.png)
 
 Days are trading days, and an evening bar belongs to the next one. The pane's
 title lists the open targets with the move left, the days open and two chances.
@@ -376,6 +401,8 @@ The levels are set at 09:20 ET and stay fixed for the day; the greeks keep
 updating. Cash indexes have no pre-market, so their day starts at the open, and
 until then SPX and NDX show the previous one; use ES or NQ before the open.
 
+![The Playbook card on the Terminal, opened](images/playbook.png)
+
 What to keep in mind:
 
 - The chances come from distance, time and volatility. The greeks do not change
@@ -404,6 +431,8 @@ checked as you type: the line under the editor says how many plots it draws
 and where, or names the first problem with its line and column. Its `input`s
 appear as a form: change a value there instead of editing the script.
 
+![The Studies dialog with a momentum study and its two inputs](images/studies.png)
+
 - A script with `declare lower;` gets its own pane under MACD, scaled to the
   bars on screen as thinkorswim's lower panes are. Without it the plots draw
   on the price pane and their values join the legend.
@@ -412,7 +441,8 @@ appear as a form: change a value there instead of editing the script.
   legend), as of the latest bar.
 - The tick box beside each study shows or hides it on every chart; the
   button reads **Studies · 2** while two are on. Studies are saved by the
-  server, so every tab and browser on this machine sees the same list.
+  server (in `~/.gexdash/studies.json`, or in Postgres under Docker), so every
+  tab and browser on this machine sees the same list.
 - Not supported, and named when found: `fold`, `script { }` blocks, calling
   another study as a function (`MACD()`), and secondary aggregation
   (`close(period = …)`). Clouds and chart bubbles are skipped with a note.
@@ -430,6 +460,10 @@ ES and NQ over the full electronic
 session. A faint line marks each session break. Hourly and 4-hour bars start
 at the session open (9:30, 10:30 … ET for ETFs; 18:00, 22:00 … ET for
 futures). Intraday charts refresh every 30 seconds while the market is open.
+A timed refresh redraws in place, without dimming the chart. If one fails, the
+chart you had stays, and the note above it says when the refresh failed and
+how old the chart is. A load you ask for (a new symbol, range or bar size)
+dims the chart only if it takes longer than half a second.
 
 Nothing refreshes by itself from Friday 20:00 ET, when after-hours trading ends, to
 Sunday 18:00 ET, when futures reopen. The header then counts down to the open.
@@ -535,10 +569,12 @@ tool's tooltip says the same):
 - *Fib circles* and *Circle* are round on screen, so they change shape against
   the prices when you zoom.
 
-### VIX Term Structure
+## 8. VIX Term Structure
 
 The VX futures curve on the left, a volatility index's daily chart on the
-right ([screenshot](images/vix.png)).
+right.
+
+![VIX Term Structure: the VX curve beside VIX1D candles](images/vix.png)
 
 **Left: the term structure.** One point per monthly VX contract, labelled by
 month and days to expiry, joined by straight lines with the value printed at
@@ -568,9 +604,14 @@ no warm-up gap. Hover for any day's open, high, low, close and change. While
 Schwab has a newer print than CBOE's file, today's candle is live, marked
 **live**.
 
-### Gamma History
+## 9. Gamma History
 
-Net dealer gamma per day, SPX above QQQ. The dashed line and the dot mark the
+Net dealer gamma per day, SPX above QQQ.
+
+![Gamma History on an invented CSV, with the latest value marked](images/gamma-history.png)
+
+*The screenshot uses an invented CSV, to show the view without republishing
+anyone's data.* The dashed line and the dot mark the
 latest value; below zero, shown in parentheses, dealers are short gamma. Hover
 for any day. The range applies to both charts.
 
@@ -583,13 +624,14 @@ Each chart draws one source, chosen by the tabs when there are two:
   columns works, for either symbol. A new file replaces the old one.
 - **gexdash.** This app's own model over the chains it has stored. Schwab serves
   no past open interest, so it cannot be backfilled: each session you open this
-  view, or the symbol in the Terminal, adds a point. Gaps over 5 days break the
-  line.
+  view, or the symbol in the Terminal, adds a point, and so do the
+  [chains saved each trading day](#playbook) while the server runs. Gaps over
+  5 days break the line.
 
 The sources are different models. Compare a day with other days of the same
 source, not with the other source or another vendor's chart.
 
-### P-Bars view
+## 10. P-Bars view
 
 Every open [p-bar](#p-bars) of QQQ, SPY, the 25 largest Nasdaq-100 holdings and
 the 30 Dow stocks, in one table: 49 tickers, as the two stock lists share 8. Each is found on
@@ -603,6 +645,8 @@ pane finds it.
 | **Highlight ≥ 30% … ≥ 80%** | Rows whose chance is at least this are shaded green and tagged. 50% is the default: more likely than not |
 | **Highlighted only** | Hides the other rows |
 | **Rescan** | Fetches every stock again. The view also rescans every 3 minutes while it is open, except from Friday 20:00 to Sunday 18:00 ET |
+
+![The P-Bars view on live data, rows at 50% or more highlighted](images/pbars-view.png)
 
 Click a ticker to open it on the Chart view with the P-Bars pane on.
 **Opposite 4h** is the chance of reaching the same distance the other way;
@@ -625,7 +669,7 @@ The two lists are fixed in `gexdash/pbarscan.py` with the date they were read
 (Invesco QQQ's holdings by weight, and the Dow's members). Edit them there when
 the indexes change.
 
-## 8. Time zone
+## 11. Time zone
 
 Click the zone tag beside the clock (it reads **ET** by default). Every time
 on screen follows your choice: the clock, intraday axis times, crosshair tags,
@@ -643,7 +687,7 @@ and daily bars keep their dates in every zone. A session divider names its
 trading day, so in Tokyo a bar from Monday's US session reads Tuesday morning
 under a "Mon" divider. That is correct.
 
-## 9. Light and dark
+## 12. Light and dark
 
 **◐** in the top bar switches theme; `?theme=dark` links it. Both palettes
 were checked for colour-vision deficiency, and calls and puts are blue and
@@ -651,14 +695,14 @@ orange, never green and red.
 
 ![Dark theme](images/chart-dark.png)
 
-## 10. Links you can share
+## 13. Links you can share
 
 Every screen can be linked. A link's parameters apply to that page; only
 `view` is also remembered as your choice.
 
 | Parameter | Values | Example |
 |---|---|---|
-| `view` | `terminal` `columns` `chart` | `?view=columns` |
+| `view` | `terminal` `columns` `chart` `vix` `gamma` `pbars` | `?view=columns`, `?view=pbars` |
 | `symbol` | any symbol for Terminal and Columns | `?symbol=QQQ`, `?symbol=AAPL` |
 | `theme` | `light` `dark` | `?theme=dark` |
 | `tz` | `exchange`, `local`, or any IANA zone | `?tz=Europe/London` |
@@ -668,11 +712,12 @@ Every screen can be linked. A link's parameters apply to that page; only
 | `chart_adjust` | `on` or `off`, ES and NQ only | `&chart_adjust=off` |
 | `chart_astro` | `on` or `off`: the Chart view's Moon/Sun layer | `&chart_astro=on` |
 | `chart_pbars` | `on` or `off`: the Chart view's P-Bars pane | `&chart_pbars=off` |
+| `chart_profile_gap` | −10 to 10: bars between the newest one and the volume profile | `&chart_profile_gap=0` |
 
 The HTTP API behind the dashboard is documented in [api.md](api.md), and
 interactive OpenAPI docs are served at `/api/docs` while it runs.
 
-## 11. Troubleshooting
+## 14. Troubleshooting
 
 | What you see | What it means |
 |---|---|
@@ -685,3 +730,7 @@ interactive OpenAPI docs are served at `/api/docs` while it runs.
 | "Price history unavailable" | The provider can't serve bars for that symbol or range; the reason is shown in place. |
 | DEX looks enormous | A consequence of the default dealer assumption, explained in [methodology §4](methodology.md#why-dex-looks-enormous). |
 | `Address already in use` | Another program holds port 8420: `GEXDASH_PORT=8430 python -m gexdash.server`. |
+| Docker: `port is already allocated` | A local `gexdash` (or another program) holds 8420 or 5433. Stop it, or set `GEXDASH_APP_PORT` or `GEXDASH_DB_PORT` in `.env`. |
+| `/api/health` answers 503 | The server is up but its database is not. `docker compose ps` and `docker compose logs db` say why. |
+| "The refresh at … failed" above a chart | A timed refresh failed, so the chart shown is the last one that loaded, from the time given. The next refresh tries again. |
+| P-Bars rows dimmed and tagged *stored, as of* | That stock failed to load this time. Its rows are the p-bars it had open when it last loaded, never highlighted. |

@@ -131,6 +131,36 @@ def test_opposite_level_mirrors_the_target_and_says_when_price_got_there():
     assert (r["status"], r["opp_time"]) == ("closed", None)
 
 
+def test_the_first_four_hours_say_how_far_price_went_toward_the_opposite_level():
+    def first(**kw):
+        (p,) = find(series(3, (100, 1, 1.0), **kw))
+        return p, (p["ref"] - p["opp_move_4h_price"]) / (p["ref"] - p["opp"]) * 100
+
+    # Quiet: the lows sit 0.02 under the close that confirmed it.
+    p, pct = first()
+    assert p["opp_move_4h_price"] == pytest.approx(100.0) and p["opp_move_4h_partial"] is False
+    assert p["opp_move_4h"] == pytest.approx(pct, abs=0.05) and 1 < p["opp_move_4h"] < 3
+    # Two bars at 99.5 inside the first 48 after the confirming bar count...
+    q, pct = first(at={130: (100, 99.5), 131: (100, 99.5)})
+    assert q["opp_move_4h_price"] == pytest.approx(99.5) and q["opp_move_4h"] == pytest.approx(pct, abs=0.05)
+    assert 50 < q["opp_move_4h"] < 55
+    # ...a lone stray wick there does not (normal trading, as for the touch)...$
+    assert first(at={130: (100, 99.8)})[0]["opp_move_4h"] == p["opp_move_4h"]
+    # ...nor does a dip after those four hours.
+    assert first(at={160: (100, 99.5), 161: (100, 99.5)})[0]["opp_move_4h"] == p["opp_move_4h"]
+    # Past the opposite level in them: over 100%, and the touch says so too.
+    r, _ = first(at={130: (100, 98.9), 131: (100, 98.9)})
+    assert r["opp_move_4h"] > 100 and r["opp_days"] == 0
+    # A target below: highs never went above where it opened.
+    (d,) = find(series(3, (100, -1, 1.0)))
+    assert d["side"] == "down" and d["opp_move_4h"] == 0.0
+
+
+def test_the_first_four_hours_are_partial_until_they_are_over():
+    (p,) = find(series(1, (DAY - 20, 1, 1.0)))
+    assert p["opp_move_4h_partial"] is True and p["opp_move_4h"] is not None
+
+
 def walk(days: int, seed: int = 1, loud: range = range(174, 246), bounce: float = 0.0) -> PriceBars:
     """A random walk that moves four times as much in the ``loud`` slots of
     each session, and optionally bounces ``bounce`` between two quotes."""

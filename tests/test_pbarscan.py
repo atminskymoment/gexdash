@@ -398,24 +398,42 @@ def test_js_every_header_but_the_flag_has_an_info_icon_with_its_description():
 for (const by of ["chance", "chance_4h"]) {
   const html = psTableMarkup([R({})], by, 50);
   const heads = [...html.matchAll(/<th[^>]*>(.*?)<.th>/g)].map((m) => m[1]);
-  eq(heads.length, 13, "thirteen columns");
+  eq(heads.length, 14, "fourteen columns");
   ok(!heads[0].includes("ps-info"), "the flag column has none");
   heads.slice(1).forEach((h, n) => ok(/class="ps-info"[^>]*data-tip="[^"]{20,}"/.test(h), `column ${n + 1}: ${h}`));
   ok(heads[8].startsWith(PS_BY.find((b) => b.key === by).label), "the ranking chance comes first");
   ok(heads[8].includes(esc(PS_BY.find((b) => b.key === by).tip)), "with its own description");
-  ok(heads[10].startsWith("Opposite<") && heads[11].startsWith("Opposite 4h<"), "the opposite level's two columns");
-  ok(heads[12].startsWith("Note"), "the tag column is named");
+  ok(heads[10].startsWith("Opposite<") && heads[11].startsWith("First 4h<") && heads[12].startsWith("Opposite 4h<"),
+     "the opposite level's three columns");
+  ok(heads[13].startsWith("Note"), "the tag column is named");
 }
 """)
 
 
-def test_js_the_opposite_level_is_listed_and_its_two_columns_shaded_as_one_band():
+def test_js_the_opposite_level_is_listed_and_its_columns_shaded_as_one_band():
     run_js("""
 const html = psTableMarkup([R({})], "chance", 50);
-eq((html.match(/<th class="num ps-opp">/g) || []).length, 2, "two shaded headers");
-eq((html.match(/<td class="num ps-opp">/g) || []).length, 2, "two shaded cells a row");
+eq((html.match(/<th class="num ps-opp">/g) || []).length, 3, "three shaded headers");
+eq((html.match(/<td class="num ps-opp">/g) || []).length, 3, "three shaded cells a row");
+ok(html.includes('<td class="num ps-opp">—</td>'), "no first-4h figure: a dash");
 ok(html.includes(`<td class="num ps-opp">${techPx(90.91)}</td>`), "the opposite level's price");
 ok(html.includes('<td class="num ps-opp">18%</td>'), "not hit: its 4-hour chance");
+""")
+
+
+def test_js_the_first_four_hours_column_gives_the_share_of_the_way_and_the_prices():
+    run_js("""
+const cell = (o) => psFirst4h(R({ opp_move_4h_price: 94.75, opp_move_4h_partial: false, ...o }));
+const c = cell({ opp_move_4h: 57.4 });
+ok(c.includes(">57%<"), c);
+ok(c.includes(esc(`went as far as ${techPx(94.75)}: 57% of the way from where it opened, ${techPx(100)}, to the opposite level, ${techPx(90.91)}.`)), c);
+ok(!c.includes("got there") && !c.includes("so far"), "under 100%, and the hours are over");
+ok(cell({ opp_move_4h: 104.2 }).includes("It got there in those hours."), "past the level");
+const zero = cell({ opp_move_4h: 0, side: "down" });
+ok(zero.includes(">0%<") && zero.includes(esc(`never went above where it opened, ${techPx(100)}.`)), zero);
+const running = cell({ opp_move_4h: 12, opp_move_4h_partial: true });
+ok(running.includes('12% <span class="muted">so far</span>') && running.includes("not over yet"), running);
+eq(cell({ opp_move_4h: null }), "—", "none");
 """)
 
 

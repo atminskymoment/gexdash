@@ -124,6 +124,17 @@
   --astro-d1: #2a78d6;
   --astro-d2: #1baf7a;
 
+  /* Chart view: the time of day behind intraday bars, by the ET clock.
+     Pre-market violet, after hours gold, overnight grey; regular hours bare.
+     Washes, not series: each pair, the bare surface included, is >= 5
+     OKLab dE apart as drawn on the surface (light 5.0-9.8, dark 5.0-11.1),
+     the faintest set that clears that. Overnight touches both others, so
+     it is the one set apart by lightness. The legend names each bar's
+     phase beside its swatch, so the shade is never the only cue. */
+  --hours-pre: rgba(98, 80, 214, 0.10);
+  --hours-post: rgba(237, 161, 0, 0.15);
+  --hours-overnight: rgba(23, 23, 23, 0.14);
+
   /* Drawings: one ink, the theme's own blue, so they read as annotation
      over any series. Multi-level tools add the series tokens, labelled. */
   --draw-ink: var(--series-call);
@@ -206,6 +217,9 @@
     --astro-lsc: #d95926;
     --astro-d1: #3987e5;
     --astro-d2: #199e70;
+    --hours-pre: rgba(144, 133, 233, 0.13);
+    --hours-post: rgba(201, 133, 0, 0.09);
+    --hours-overnight: rgba(250, 250, 250, 0.12);
   }
 }
 
@@ -264,6 +278,9 @@
   --astro-lsc: #d95926;
   --astro-d1: #3987e5;
   --astro-d2: #199e70;
+  --hours-pre: rgba(144, 133, 233, 0.13);
+  --hours-post: rgba(201, 133, 0, 0.09);
+  --hours-overnight: rgba(250, 250, 250, 0.12);
 }
 
 * { box-sizing: border-box; }
@@ -1231,6 +1248,20 @@ body[data-view="pbars"] .search { visibility: hidden; }
 .sig-leader { stroke-width: 1; stroke-dasharray: 1 2; }
 /* Intraday: bars are spaced by index, so a session break needs a mark. */
 .session-line { stroke: var(--text-muted); stroke-opacity: 0.45; stroke-width: 1; stroke-dasharray: 2 4; }
+/* Time-of-day shading behind the Chart view's intraday bars (Hours layer),
+   and the matching swatch in the legend's phase chip. */
+.hours-band { pointer-events: none; }
+.hours-band.pre, .tl-phase.pre .sw { fill: var(--hours-pre); background: var(--hours-pre); }
+.hours-band.post, .tl-phase.post .sw { fill: var(--hours-post); background: var(--hours-post); }
+.hours-band.overnight, .tl-phase.overnight .sw { fill: var(--hours-overnight); background: var(--hours-overnight); }
+.tl-phase { white-space: nowrap; color: var(--text-secondary); }
+.tl-phase .sw {
+  display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px;
+  vertical-align: -1px; box-shadow: inset 0 0 0 1px var(--edge);
+}
+.tl-live { white-space: nowrap; color: var(--text-muted); font-style: italic; }
+/* Bars built from last-trade quotes (livetail.py), not from Schwab's bars. */
+#tech-chart .live { opacity: 0.5; }
 
 .roll-mark { cursor: help; }
 .roll-mark line { stroke: var(--text-secondary); stroke-width: 1.5; }

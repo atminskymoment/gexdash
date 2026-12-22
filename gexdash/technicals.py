@@ -319,6 +319,40 @@ def _et(times: np.ndarray) -> list[datetime]:
     return [datetime.fromtimestamp(int(t), tz=timezone.utc).astimezone(ET) for t in epoch]
 
 
+#: The parts of the trading day outside regular hours, by the ET clock:
+#: (key, first minute after midnight, minute it ends). Overnight wraps past
+#: midnight, so it is whatever none of these three claims.
+HOURS_PHASES: tuple[tuple[str, int, int], ...] = (
+    ("pre", 4 * 60, 9 * 60 + 30),           # pre-market, 04:00-09:30
+    ("rth", 9 * 60 + 30, 16 * 60),          # regular hours, not shaded
+    ("post", 16 * 60, 20 * 60),             # after hours, 16:00-20:00
+)
+
+
+def hours_phase(t: datetime) -> str:
+    """"pre", "rth", "post" or "overnight" (20:00-04:00) for an ET time."""
+    m = t.hour * 60 + t.minute
+    for key, start, end in HOURS_PHASES:
+        if start <= m < end:
+            return key
+    return "overnight"
+
+
+def hours_runs(times: np.ndarray) -> list[dict]:
+    """Runs of consecutive bars outside regular hours, for the chart's
+    shading: ``[{"start": i, "end": j, "phase": ...}]``, ``end`` exclusive.
+    A bar belongs to the phase its open falls in, so an hourly bar opening
+    at 09:00 is pre-market."""
+    runs: list[dict] = []
+    for i, t in enumerate(_et(times)):
+        phase = hours_phase(t)
+        if runs and runs[-1]["phase"] == phase and runs[-1]["end"] == i:
+            runs[-1]["end"] = i + 1
+        elif phase != "rth":
+            runs.append({"start": i, "end": i + 1, "phase": phase})
+    return runs
+
+
 def session_dates(times: np.ndarray, session: str) -> list[date]:
     """The trading session each bar belongs to, in exchange time."""
     return _session_dates(times, SESSIONS[session]["date_shift"])
@@ -738,6 +772,8 @@ def compute(
         "session": session,
         "session_breaks": session_breaks,
         "session_labels": session_labels,
+        # Pre-market, after-hours and overnight runs, for the shading.
+        "hours": hours_runs(bars.time[window]) if iv.intraday else [],
         "time": [str(t) for t in bars.time[window]],
         "open": o[window].tolist(),
         "high": h[window].tolist(),

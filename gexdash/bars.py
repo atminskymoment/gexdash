@@ -114,7 +114,16 @@ def build_bars(
     interval_minutes: int = 1,
     meta: dict | None = None,
 ) -> PriceBars:
-    """Assemble bars from provider row dicts (``time``/``open``/…/``volume``)."""
+    """Assemble bars from provider row dicts (``time``/``open``/…/``volume``).
+
+    One bar per timestamp: a row repeating an earlier row's time replaces it.
+    Schwab's /pricehistory has sent the latest day twice, as two runs one
+    after the other (checked 2026-12-22 for QQQ, SPY and IWM, 1- and
+    5-minute bars: Monday 07:00-19:55 twice). The second run is the later
+    one, with late prints counted, so it is the one kept. Kept as sent,
+    every bar of that day was drawn twice and counted twice by every
+    average and by the volume profile.
+    """
 
     def to_time(v) -> np.datetime64:
         """A provider timestamp as ``datetime64[s]`` in UTC.
@@ -130,7 +139,8 @@ def build_bars(
             return np.datetime64(int(v // 1000), "s")
         return np.datetime64(str(v), "s")
 
-    rows = sorted(rows, key=lambda r: to_time(r["time"]))
+    # Later rows win (a dict keeps the last value per key); then oldest first.
+    rows = sorted({to_time(r["time"]): r for r in rows}.values(), key=lambda r: to_time(r["time"]))
     return PriceBars(
         instrument=instrument,
         interval_minutes=interval_minutes,

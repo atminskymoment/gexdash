@@ -25,6 +25,10 @@ Base URL: `http://127.0.0.1:8420`. Interactive OpenAPI docs are served at
 | `POST` | `/api/refresh` | Force a chain pull, bypassing the cache |
 | `GET` | `/api/meta` | Instruments, families, valid parameter values, session |
 | `GET` | `/api/symbol` | What a typed ticker resolves to: registered or generic specs, and whether exposure is available |
+| `GET` | `/api/auth/status` | Schwab login state: whether keys are set, token lifetimes, the consent link. Never returns a secret |
+| `POST` | `/api/auth/exchange` | Finish a Schwab login with the pasted redirect address |
+| `POST` | `/api/auth/logout` | Delete the stored Schwab token |
+| `GET` | `/connect` | The page that walks through the Schwab login |
 | `GET` | `/api/docs` | OpenAPI / Swagger UI |
 
 ## Shared query parameters
@@ -190,7 +194,7 @@ the back-off.
 | `502` | Provider failed *and* no cached chain was available to fall back on |
 
 A network failure on the way to the provider (a timeout, a refused connection)
-currently surfaces as `500` rather than `502`. A cached chain still covers it.
+counts as a provider failure: the cached chain when there is one, else `502`.
 
 ## `GET /api/stream`
 
@@ -578,7 +582,8 @@ keyed by the input's name as written; a value of the wrong type is a `422`. An
 empty name takes the script's first comment line.
 
 Studies are stored in `$GEXDASH_HOME/studies.json` (`~/.gexdash` by
-default), created on the first save.
+default), created on the first save, or in Postgres when
+`GEXDASH_DATABASE_URL` is set.
 
 In `/api/technicals`, each entry of `studies` is:
 
@@ -726,8 +731,9 @@ With no days it is `{"available": false, "reason": "…"}`, still with a 200.
 
 `{"symbol": "SPX", "csv": "date,gex\n…"}`. Needs a date column (ISO or
 M/D/YYYY) and a `gex` column in dollars; `price` is optional. The file replaces
-the previous import and is kept at `$GEXDASH_HOME/gamma/<SYMBOL>.csv`. 422 with
-the reason when it cannot be read, and the previous import stays.
+the previous import and is kept at `$GEXDASH_HOME/gamma/<SYMBOL>.csv`, or in
+Postgres when `GEXDASH_DATABASE_URL` is set. 422 with the reason when it cannot
+be read, and the previous import stays.
 
 ## `GET /api/pbars/scan`
 
@@ -908,6 +914,29 @@ Against TradingView on 2026-11-27, RSI 14 matches (51.18), and the 200-week
 average reads 15.54 here against TradingView's 15.56. **Unavailability is a
 `200`** with `{"available": false, "reason": ...}`.
 
+## Schwab login: `/api/auth/*`
+
+The [`/connect`](http://127.0.0.1:8420/connect) page uses these; so can a
+script.
+
+- **`GET /api/auth/status`**: `{configured, authenticated, access_token_valid,
+  access_expires_in_minutes, refresh_expires_in_days, refresh_expired,
+  callback_url, token_path, detail, provider, authorize_url,
+  redirect_candidates, settings}`. `settings` lists each setting gexdash knows
+  with where it came from (environment, `.env` or default); secrets show only
+  their length, and the database URL its password masked. No token or secret is ever returned.
+- **`POST /api/auth/exchange`** with `{"redirect_url": "https://127.0.0.1:8182/?code=…"}`
+  (or the bare code) trades the code for tokens. `{ok: true,
+  redirect_uri_accepted, mismatch, access_expires_in_minutes,
+  refresh_expires_in_days}` on success; `{ok: false, attempts, hint}` when
+  Schwab refused every form of the callback address. `400` when the app keys
+  are not set or the value holds no code.
+- **`POST /api/auth/logout`** deletes the stored token: `{ok: true, removed}`.
+  A new login then needs the browser consent again.
+
+Logging in or out clears the cached breadth and P-Bars scan, so neither keeps
+saying "not logged in" after a login.
+
 ## Browser URL parameters
 
 Every screen is linkable:
@@ -920,7 +949,7 @@ http://127.0.0.1:8420/?view=chart&chart=ES&chart_range=2Y&chart_interval=1D&char
 | Parameter | Values | Resolution order |
 |---|---|---|
 | `symbol` | any symbol, as `/api/symbol` reads it | URL → `SPX` |
-| `view` | `terminal` `columns` `chart` `vix` `gamma` | URL → stored preference → `terminal` (a URL value is also stored) |
+| `view` | `terminal` `columns` `chart` `vix` `gamma` `pbars` | URL → stored preference → `terminal` (a URL value is also stored) |
 | `theme` | `light` `dark` | URL → stored preference → OS `prefers-color-scheme` |
 | `tz` | `exchange`, `local`, or any IANA zone | URL → stored preference → `exchange` (New York) |
 | `chart` | any symbol; `QQQ` `SPY` `USO` `ES` `NQ` have tabs | URL → stored preference → `QQQ` |
@@ -930,6 +959,7 @@ http://127.0.0.1:8420/?view=chart&chart=ES&chart_range=2Y&chart_interval=1D&char
 | `chart_adjust` | `on` `off` (ES, NQ) | URL → stored preference → `on` |
 | `chart_astro` | `on` `off`: the Chart view's Moon/Sun layer | URL → stored preference → `off` |
 | `chart_pbars` | `on` `off`: the Chart view's P-Bars pane | URL → stored preference → `on` |
+| `chart_profile_gap` | `-10` to `10`: bars between the newest one and the volume profile | URL → stored preference → `10` |
 
 Apart from `view`, a value in the URL applies to that page and is not stored;
 choosing in the page stores it. `tz` is display only: nothing sent to the

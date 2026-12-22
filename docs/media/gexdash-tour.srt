@@ -9,172 +9,281 @@ dealers have to hedge, and charts
 trend and signals beside it.
 
 3
-00:00:11,533 --> 00:00:17,118
-Step one: the Terminal view, one of three in
-the sidebar. Net exposure across the
+00:00:11,533 --> 00:00:17,691
+Step one: the Terminal view, one of six in the
+sidebar. Net exposure across the top,
 
 4
-00:00:17,138 --> 00:00:21,229
-top, candles in the middle, and the
+00:00:17,879 --> 00:00:21,273
+candles in the middle, and the
 strike profile beside them.
 
 5
-00:00:22,207 --> 00:00:28,055
-Step two: dealer levels. The call and
-put walls, the gamma flip, max
+00:00:21,654 --> 00:00:26,609
+The call and put walls, the gamma flip, max
+pain and the largest gamma strikes are
 
 6
-00:00:28,075 --> 00:00:31,560
-pain and the largest gamma strikes
-are drawn on the price chart.
+00:00:26,629 --> 00:00:27,975
+drawn on the price chart.
 
 7
-00:00:31,861 --> 00:00:37,635
+00:00:28,271 --> 00:00:34,046
 Hover a candle, and the readout shows its
 open, high, low and close, with RSI and
 
 8
-00:00:37,655 --> 00:00:38,859
+00:00:34,066 --> 00:00:35,269
 its average.
 
 9
-00:00:39,799 --> 00:00:45,398
-Step three: exposure by strike.
-Gamma, delta, vanna,
+00:00:36,209 --> 00:00:42,323
+Step two: exposure by strike.
+Gamma, delta, vanna, charm,
 
 10
-00:00:45,419 --> 00:00:49,251
-charm, volume and open
-interest each have a tab.
+00:00:42,575 --> 00:00:45,467
+volume and open interest each have a tab.
 
 11
-00:00:49,617 --> 00:00:54,516
+00:00:45,844 --> 00:00:50,742
 The flip and spot are both marked on the
 profile, so it shows how far price is from
 
 12
-00:00:54,536 --> 00:00:57,002
+00:00:50,762 --> 00:00:53,229
 the point where dealer gamma changes sign.
 
 13
-00:00:57,371 --> 00:01:01,694
+00:00:53,598 --> 00:00:57,921
 Who holds which side is an assumption, not a
 measurement. It's a setting in the
 
 14
-00:01:01,714 --> 00:01:04,825
+00:00:57,941 --> 00:01:01,052
 toolbar, and the screen
 says what it assumes.
 
 15
-00:01:05,759 --> 00:01:11,391
+00:01:01,986 --> 00:01:07,180
+Step three: the Playbook card. It reads the
+greeks the way one analyst does, by
+
+16
+00:01:07,200 --> 00:01:10,259
+rule, on the options that expire next.
+
+17
+00:01:10,608 --> 00:01:15,983
+Gamma against its flip, delta, vanna with
+VIX, and charm against the previous
+
+18
+00:01:16,003 --> 00:01:19,449
+afternoon. Here, three of
+the four are bullish.
+
+19
+00:01:19,792 --> 00:01:24,105
+Then a first target, the strike with the most
+call gamma within two daily moves, the
+
+20
+00:01:24,125 --> 00:01:27,932
+buying volume it needs, and a zone
+where a turn is a lower high.
+
+21
+00:01:28,302 --> 00:01:33,331
+Its chances come from distance, time of day
+and volatility. The greeks don't change
+
+22
+00:01:33,351 --> 00:01:35,779
+them, and the card's notes say so.
+
+23
+00:01:36,750 --> 00:01:42,382
 Step four: the Columns view reads the
 whole surface at once. Market bias,
 
-16
-00:01:11,553 --> 00:01:15,837
+24
+00:01:42,544 --> 00:01:46,828
 spot and levels, the level radar,
 and exposure by strike.
 
-17
-00:01:16,789 --> 00:01:21,790
+25
+00:01:47,779 --> 00:01:52,780
 Step five: the Chart view, for any ticker you
 type into the search, from one-minute
 
-18
-00:01:21,810 --> 00:01:23,129
+26
+00:01:52,800 --> 00:01:54,120
 to weekly bars.
 
-19
-00:01:23,475 --> 00:01:29,327
+27
+00:01:54,466 --> 00:02:00,318
 Smoothed averages from twenty to two hundred,
 EMA nine, two Bollinger bands, and a
 
-20
-00:01:29,347 --> 00:01:31,710
+28
+00:02:00,338 --> 00:02:02,701
 volume profile over the range shown.
 
-21
-00:01:32,070 --> 00:01:38,290
+29
+00:02:03,061 --> 00:02:09,281
 Drawing tools run down the left: lines,
 channels, Fibonacci and Gann, patterns,
 
-22
-00:01:38,310 --> 00:01:42,285
+30
+00:02:09,301 --> 00:02:13,275
 measures and brushes, with a lock
 and a hide for all of them.
 
-23
-00:01:43,238 --> 00:01:49,280
+31
+00:02:13,629 --> 00:02:18,434
+Pick a time zone beside the clock, and
+every time on screen follows it, while
+
+32
+00:02:18,454 --> 00:02:22,042
+sessions stay the exchange's. Here, Tokyo.
+
+33
+00:02:23,008 --> 00:02:29,049
 Step six: signals. Buy, add, trim and
 sell follow one position at a time.
 
-24
-00:01:49,429 --> 00:01:53,313
+34
+00:02:29,199 --> 00:02:33,083
 Breakouts and breakdowns come from
 each consolidation base.
 
-25
-00:01:53,663 --> 00:01:58,506
+35
+00:02:33,433 --> 00:02:38,276
 Every rule is written out below the chart, so
 any signal can be checked by hand.
 
-26
-00:01:59,441 --> 00:02:04,847
-Step seven: intraday. Five days of
-fifteen-minute bars, with session
-
-27
-00:02:04,867 --> 00:02:09,949
-dividers and Supertrend, ported line for
-line from its TradingView script.
-
-28
-00:02:10,292 --> 00:02:15,180
-Supertrend flipped back to buy on Wednesday
-afternoon, and its band trails below
-
-29
-00:02:15,200 --> 00:02:20,528
-price. ETFs show regular hours unless
-you add the extended sessions.
-
-30
-00:02:21,466 --> 00:02:26,608
-Step eight: futures. ES and NQ are
-adjusted for contract changes,
-
-31
-00:02:26,628 --> 00:02:32,213
-as thinkorswim does, so a quarterly
-roll doesn't print as a breakout.
-
-32
-00:02:32,555 --> 00:02:36,751
-Each roll is marked along the foot of the
-price chart, and one button switches the
-
-33
-00:02:36,771 --> 00:02:37,897
-adjustment off.
-
-34
-00:02:38,859 --> 00:02:44,687
-Step nine: time zone. Pick one beside the
-clock, and every time on screen follows
-
-35
-00:02:44,707 --> 00:02:49,016
-it, while sessions stay the
-exchange's. Here, Tokyo.
-
 36
-00:02:49,999 --> 00:02:55,297
-GEXDASH is open source under the MIT
-licence. Run it on synthetic data, connect
+00:02:38,611 --> 00:02:43,810
+Intraday bars carry session dividers and
+Supertrend, ported line for line from its
 
 37
-00:02:55,317 --> 00:03:01,547
-Schwab when you're ready, and remember: it's
-an analysis tool, not trading advice.
+00:02:43,830 --> 00:02:48,693
+TradingView script, and refresh every thirty
+seconds without dimming the chart.
+
+38
+00:02:49,028 --> 00:02:54,746
+ES and NQ are adjusted for contract changes,
+as thinkorswim does, so a quarterly
+
+39
+00:02:54,766 --> 00:02:59,746
+roll doesn't print as a breakout. Each
+roll is marked along the foot.
+
+40
+00:03:00,654 --> 00:03:06,381
+Step seven: P-Bars. A p-bar is a candle
+with one long, stray wick, and
+
+41
+00:03:06,531 --> 00:03:09,977
+its tip is read as a price the
+market will trade at again.
+
+42
+00:03:10,326 --> 00:03:16,113
+Each is a line from zero: blue for a target
+above, red for one below, with the days
+
+43
+00:03:16,133 --> 00:03:18,857
+it has been open and its
+chance of a touch.
+
+44
+00:03:19,229 --> 00:03:24,309
+The P-Bars view lists every open one
+across QQQ, SPY, the Nasdaq-100's top
+
+45
+00:03:24,329 --> 00:03:29,386
+twenty-five and the Dow thirty,
+ranked by that chance.
+
+46
+00:03:29,738 --> 00:03:35,049
+The chance is distance, volatility and time. A
+high one means the target is near for
+
+47
+00:03:35,069 --> 00:03:38,837
+how much the stock moves, not that
+the wick pulls price there.
+
+48
+00:03:39,741 --> 00:03:45,607
+Step eight: your own studies. Paste a
+thinkorswim script, and it runs over the same
+
+49
+00:03:45,627 --> 00:03:50,749
+bars as the built-in indicators, in
+its own pane or on the price.
+
+50
+00:03:51,112 --> 00:03:55,796
+It's checked as you type, its inputs become a
+form, and anything it can't run is
+
+51
+00:03:55,816 --> 00:03:57,921
+named with its line and column.
+
+52
+00:03:58,883 --> 00:04:04,731
+Step nine: the VIX term structure. The
+VX futures curve, as cboe.com
+
+53
+00:04:04,751 --> 00:04:09,253
+draws it, with the volatility
+indexes as lines across it.
+
+54
+00:04:09,604 --> 00:04:15,529
+The chips say whether the curve is in
+contango or backwardation. Beside it, daily
+
+55
+00:04:15,549 --> 00:04:19,846
+VIX1D candles, with the
+two-hundred-week average and RSI.
+
+56
+00:04:20,795 --> 00:04:26,769
+Step ten: Gamma History. Net dealer gamma per
+day, from a file you import or from
+
+57
+00:04:26,789 --> 00:04:31,627
+the chains gexdash saves. Here, an
+invented file stands in.
+
+58
+00:04:32,618 --> 00:04:38,526
+GEXDASH is open source under the MIT
+licence. Run it on synthetic data or in
+
+59
+00:04:38,546 --> 00:04:43,835
+Docker, connect Schwab when you're ready, and
+remember: it's an analysis tool, not
+
+60
+00:04:43,855 --> 00:04:45,278
+trading advice.
 

@@ -40,6 +40,7 @@ whole surface live without a live OI feed, which does not exist at any price.
 | `technicals.py` | The Chart view. Fetches the history the bar size needs (all of it for daily/weekly, the longest range plus ~1,000 bars intraday), computes every overlay over it, then trims to the requested range, so long averages are converged at the left edge. Owns intraday sessions: regular/extended/futures hours, session-anchored hourly and 4-hour bars, session-counted ranges. Also holds the gexdash signal rules (VAMS, ranges, BUY/ADD/TRIM/SELL), written out in `RULES` and shipped with each payload, and the Supertrend port. |
 | `thinkscript.py` | User studies: the subset of thinkorswim's thinkScript that gexdash runs. A tokenizer and recursive-descent parser build an AST (nothing reaches Python's `eval`); every name a script can use is in its tables. Definitions are ordered by dependency; plain ones are computed as numpy arrays, and a group that refers back to itself (`v = … v[1]`, `CompoundValue`) bar by bar. Anything outside the subset fails with its line and column. |
 | `pbars.py` | The Chart view's P-Bars: finds stray-wick candles on 5-minute extended-hours bars, follows each until normal trading reaches its tip or 10 trading days pass, and places them on any chart's bars. Also the chance of a touch in the next 4 trading hours, on both sides, from the symbol's own time-of-day profile. Other stray wicks never count as price reaching a target. |
+| `pbarscan.py` | The P-Bars view: the fixed stock lists (QQQ and SPY, the Nasdaq-100 top 25, the Dow 30, dated when read), one row per open p-bar from `pbars.py` over each stock's 5-minute extended-hours bars, and the stored rows a failed stock falls back to, marked stale. The lists are edited here, never fetched. |
 | `playbook.py` | The Playbook card: one analyst's read of the greeks by rule. Four checks on the next expiry, re-read at every bar, with charm against the previous afternoon; the first target (largest call or put gamma strike in reach), the volume there, and the 61.8–78.6% retracement of the year's big swing. Levels are fixed at 09:20 ET and then tracked. Takes bars and chains as arguments; the server picks the option source. |
 | `studies.py` | Saved user studies in Postgres when configured, else `$GEXDASH_HOME/studies.json` (resolved per call, created on the first save), each parsed before it is stored, and `evaluate_for_chart`, which runs them over the Chart view's bars, warm-up included, and trims them as `technicals.compute` trims its own series. |
 | `astro.py` | Sun and Moon positions from Meeus (chapters 25 and 47, the full periodic-term tables), vectorized over numpy arrays, and the event search: phases and equinoxes by root-finding the elongation and the Sun's longitude, perigee and apogee by refining the distance's turns. No data files and no dependency, so it runs into the future as easily as the past. |
@@ -55,6 +56,8 @@ whole surface live without a live OI feed, which does not exist at any price.
 | `pgstore.py` | `PgStore`: the same interface in Postgres, plus studies and imported gamma history. One row per contract per day (`chain_contract`, written with `COPY`), so open interest by strike is queryable (`daily_open_interest`). Numbered migrations under an advisory lock. The newest chain per instrument is kept decoded in memory and checked with one small query, since every stream tick reads it; callers get a copy whose `meta` they may change. |
 | `db.py` | Which store is used: `PgStore` when `GEXDASH_DATABASE_URL` is set, else `ChainStore`. `import_local` copies a local install in, never overwriting; the server runs it once, at its first start against a database. `python -m gexdash.db status | import-local`. |
 | `autosave.py` | Stores the SPX, SPY, NDX and QQQ chains each trading day while the server runs: after 09:35 ET and again at 15:20 ET. Started by the app's lifespan, checks once a minute, runs in a thread outside the chain lock, and does nothing on the mock provider. |
+| `config.py` | Reads `.env` (a real environment variable always wins) and lists every known setting with where it came from, secrets by length only. Deliberately not a dependency. |
+| `oauth_loopback.py` | Catches the Schwab login's HTTPS redirect on a local listener with a self-signed certificate, so the code is exchanged milliseconds after consent instead of pasted. Used by `python -m gexdash.providers.schwab login` with the `autologin` extra. |
 | `crosscheck.py` | Diffs our greeks against the provider's; `--fit-rate` solves for the implied rate. |
 | `providers/` | `base.py` protocol (plus the optional `PriceHistoryProvider`, `BreadthProvider` and `QuoteProvider`), `mock.py` synthetic, `schwab.py` OAuth + chains. The mock deliberately has no `get_quotes`: the VIX view must never put synthetic levels beside CBOE's real futures. |
 | `server.py` | FastAPI + SSE. |
@@ -102,7 +105,7 @@ app shell), `astro.js` (the Moon/Sun layer), `draw.js` (the drawing tools),
 `vix.js`'s axis and tooltip helpers) and `pbarscan.js` (the P-Bars view) load before `app.js` and only define functions;
 `app.js` owns startup. Every top-level name in them is prefixed `tz`, `mkt`/`MKT_`,
 `ui`/`UI_`, `astro`/`ASTRO_`, `draw`/`DRAW_`, `tech`/`TECH_`, `stud`/`STUD_`,
-`pbar`/`PBAR_`, `play`/`PLAY_`, `vix`/`VIX_` or `gh`/`GH_`, because
+`pbar`/`PBAR_`, `play`/`PLAY_`, `vix`/`VIX_`, `gh`/`GH_` or `ps`/`PS_`, because
 classic scripts share one global scope and a duplicate `const` stops the
 second file loading.
 
@@ -119,7 +122,7 @@ palettes, re-checked against AffectUI's surfaces (#ffffff, #19191b). Inter is
 first in the font stack but not bundled, as nothing is fetched from a CDN;
 without it the system face stands in.
 
-`index.html` is a grid: a sidebar (the three views as `<nav>` buttons with
+`index.html` is a grid: a sidebar (the six views as `<nav>` buttons with
 `aria-current`, then Connect, API docs and How to use) and a main column with
 the top bar (one search, the clock and phase, one status badge, theme), the
 exposure toolbar and the views. `ui.js` holds what needs script:
@@ -132,6 +135,13 @@ exposure toolbar and the views. `ui.js` holds what needs script:
 - **Tooltips** on `[data-tip]`: a 500ms hover delay, at once under keyboard
   focus, hidden on press, scroll or Escape. Icon-only controls also carry an
   `aria-label`; SVG `<title>` tooltips on chart marks stay native.
+- **Busy views** (`uiBusy`): a view dims only while a load the reader asked
+  for is slow enough to notice. The dim starts after 500ms and, once shown,
+  stays at least 500ms, so a quick load never flickers. A timed refresh
+  (the Chart and VIX views every 30 seconds, the reload at the open) never
+  dims anything, and one that fails keeps the chart it had, with a note:
+  the delay-then-hold pattern of spin-delay, and stale-while-revalidate for
+  background fetches. Only `ui.js` adds the `.stale` class; a test checks it.
 - **Search**: a combobox (`role="combobox"`, listbox, active descendant) over
   the registered and recently typed symbols. It commits on Enter or a pick,
   never on blur, and edits the symbol of the view on screen: `selectSymbol`
@@ -181,16 +191,23 @@ bar, while the x-domain, pan, zoom and crosshair run on to the last future
 slot. Hovering a future date shows its date, projected price and the Moon,
 with OHLC left blank.
 
-### Five views
+### Six views
 
-The Chart and VIX views are independent of the exposure payload, and
-`load()` greys only the Terminal and Columns views while a chain loads. The
+The Chart, VIX, Gamma History and P-Bars views are independent of the
+exposure payload, and `load()` greys only the Terminal and Columns views
+while a chain loads, and only once it has taken 500ms. The
 Chart view has its own symbol tabs, its own crosshair state and its own
 `[data-txhair]` markers, because the terminal chart's `hideCrosshair()` clears
 every `[data-xhair]` on the page. The VIX view (`vix.js`) has no ticker at all,
 so the top-bar search is hidden and disabled there; its crosshair is its own
 `[data-vxhair]` group. The Gamma History view (`gammahist.js`) has no ticker
-either: it always draws SPX and QQQ, and its data is daily, so it has no timer. `render()` branches on the exposure views explicitly: a
+either: it always draws SPX and QQQ, and its data is daily, so it has no timer. The
+P-Bars view (`pbarscan.js`) has no ticker of its own either: it reads
+`/api/pbars/scan`, whose server-side cache serves every visit for two minutes,
+and rescans every 3 minutes while it is on screen, except over the weekend.
+A stock that fails to load keeps the p-bars stored for it, dimmed and dated,
+and a failed login stops the scan rather than failing 49 times.
+`render()` branches on the exposure views explicitly: a
 bare `else` would draw the hidden Columns view on every stream tick.
 
 ### Terminal and Columns: two views over one dataset
@@ -265,7 +282,7 @@ python -m pytest tests/ -q
 | `test_symbols.py` | Registered symbols and their aliases (`/ES`, `$SPX`) return the verified spec object; a typed equity, cash index and future get exactly the stated generic specs; malformed symbols are refused while `get()` stays strict; a typed equity gets a full surface whose strikes never reach zero; typed tickers draw different synthetic series; a typed future is refused exposure (422) before any stream opens and serves bars unadjusted, with a note; ES and NQ still adjust |
 | `test_draw.py` | Under Node: future dates on the server's rule; slot <-> time round trips inside, past and before the bars; Fibonacci retracement and extension prices and time zones; Andrews, Schiff and Modified Schiff origins; Gann slopes; regression ±2σ; anchored VWAP; the fixed-range profile conserves volume and its value area holds 70%; position reward, risk and ratio; hit-testing and stroke thinning; every tool renders clickable geometry at every stage of placing it; storage survives corrupt JSON, blocked storage and malformed drawings |
 | `test_ui.py` | Both dark themes set the same tokens, and no component rule is keyed on the theme toggle, so OS dark mode, which only swaps tokens, cannot miss one; under Node, the search puts the best match first ("nd" gives NDX before the literal look-up, and "Index" does not match "nd"), lists recent symbols once, newest first, and survives garbage in storage |
-| `test_server.py` (shell) | The sidebar holds the three views and Connect; one combobox search sits in the top bar and the Chart view has no box of its own; `ui.js` loads after `tz.js` and before `draw.js` and `app.js`; `/connect` is served no-cache |
+| `test_server.py` (shell) | The sidebar holds the six views and Connect; one combobox search sits in the top bar and the Chart view has no box of its own; `ui.js` loads after `tz.js` and before `draw.js` and `app.js`; `/connect` is served no-cache |
 | `test_thinkscript.py` | Each thinkScript function against numpy worked in the test (EMA seeded at the first value, Average/Sum/StDev NaN until full, Highest/Lowest over a partial window and past NaNs, Wilder, WMA, TrueRange), a recursive trailing stop against a plain loop, two definitions feeding each other a bar apart, HighestAll over the chart's window only, enum/boolean/price/AverageType inputs and overrides, GetAggregationPeriod branching, plot styles; every refused construct fails with its line and column; size and depth limits |
 | `test_pbars.py` | What is and is not a p-bar; closed on the right trading day across a weekend, never by another stray print or the last bar's wick; expiry after 10 trading days; placement on 1m, 5m, hourly, daily and regular-hours bars; the 4-hour chance against a simulated walk with a loud part of the day, with no lookahead and none for bouncing prices; the endpoint, also when 5-minute history fails; under Node, direction, colour, height, labels and title |
 | `test_playbook.py` | The analyst's three dated screens give the three verdicts, and the retracement the zone drawn on their chart; target and volume on a market built so the answer is known; fixed levels do not move and use nothing from their own day; strikes converted at the newest shared bar, across an ex-dividend morning; each greek check both ways; which stored chain charm may be compared with; the endpoint's fallback between option sources; the card's markup (node). |
@@ -273,6 +290,20 @@ python -m pytest tests/ -q
 | `test_hours.py` | The weekend window to the minute, across both clock changes; the countdown; every view's timer stays quiet inside it and runs outside it (node). |
 | `test_studies.py` | The store is created only on the first save; inputs checked by type; a broken script is never saved; CRUD; a study that writes out MACD reproduces the chart's own MACD on 5m, daily and weekly bars; GetAggregationPeriod follows the bar size; a broken or missing study leaves the chart drawn; under Node, the pane's scale, colours, markup and title |
 | `test_technicals.py` | SMMA is Wilder, Bollinger is population stdev, ATR uses the previous close; VAMS latching and decay; bases, breakouts and cooldown; one-position BUY/ADD/TRIM/SELL; profile conserves volume; warm-up leaves no gaps in the window; Supertrend against a hand-worked Pine evaluation, including its previous-band comparisons; hourly/4-hour anchoring (across a DST change), session-counted ranges, regular-hours default for ETFs, full session for futures; the endpoint for all five symbols, one fetch shared across ranges and across 30m/1h/4h |
+| `test_bars.py` | VWAP is volume-weighted, and survives zero volume; bars sorted and parsed from epoch milliseconds; the mock's bars are coherent and reproducible; Schwab futures history that resolves to another security is refused, a plausible one is marked unverified |
+| `test_breadth.py` | Both exchanges' metrics and the family mapping; derived values and labels; the net prefers the counts it shows, with a reconciliation warning on a real mismatch; samples accumulate by minute, per exchange |
+| `test_history.py` | Range and interval planning: native and aggregated sizes, the per-size intraday reach, exact windows, YTD from January, sub-minute refused with the reason; aggregation keeps OHLCV semantics on wall-clock buckets; no offered combination reaches past its range |
+| `test_indicators.py` | Wilder is not an EMA of the same length and matches an independent recurrence; RSI bounded and aligned, flat series not NaN; MACD and its histogram; ADX/DI direction and bounds; warm-up is NaN, never zero |
+| `test_interpretation.py` | Every directional sentence against its arithmetic (a flip below spot is "below"); the proximity bands; the dealer-sign and once-daily-OI caveats always stated; vanna and charm flows against a re-priced hedge; no reading without open interest |
+| `test_config.py` | `.env` parsing, the environment winning over the file, empty values as unset; the settings report never prints a secret and masks the database password; the seven-day refresh clock, a refresh by one thread for many, the token file replaced whole and private; callback and code extraction |
+| `test_oauth_loopback.py` | The local HTTPS callback: privileged ports reported, the certificate made once with a private key, the code captured and exchanged, a refusal or a failed exchange shown, a timeout returning |
+| `test_schwab_auth.py` | Requests refused together refresh the token once; a refused refresh is asked once, then held until the hold ends or a new login; an unreachable or non-JSON token endpoint is a provider error; a login failure is not reported as missing price history |
+| `test_vix.py` | CBOE's files: monthly VX only, decade-crossing contract years, untraded rows as settlement only, both index-file shapes, bad rows and challenge pages refused; settlement found by walking back weekdays; live quotes over the index lines with the time gap noted; the index chart computed on full history and trimmed |
+| `test_gamma.py` | CSV import from several vendors' columns and date forms, refused with the reason and never replacing a good import; net gamma per stored chain, once per session and never from synthetic data; the endpoint's source choice |
+| `test_pbarscan.py` | The two lists (49 tickers, a stock in both belongs to both); one row per open p-bar, highest chance first; a failing stock is named with its reason and the rest still scan; how long a scan is kept (20 seconds with failures, two minutes whole, dropped on login or logout); a login failure stops at the first stock; every p-bar found is stored, and a stock that later fails shows its stored ones, marked stale |
+| `test_pgstore.py` | Against a real Postgres (skipped without `GEXDASH_TEST_DATABASE_URL`, each test in its own schema): migrations once; a chain back exactly as SQLite returns it; open interest queryable by strike; the after-close filing day and the usable fallback; gamma, breadth, p-bars, studies and gamma imports as in SQLite; a local install copied in once; the server running on it |
+| `test_chart_layout.py` | Under Node: the profile gap kept for every setting from −10 to 10; the price scale scales about its middle and is clamped; both price charts have the scale controls and the jump-to-latest button, which keeps the zoom |
+| `test_refresh_dim.py` | Under Node with a fake clock: a quick load never dims; a slow one dims after the delay and holds; only the newest load clears it; a timed refresh never dims, and a failed one keeps the chart with a note; the VIX index chart the same; only `ui.js` adds `.stale` and every timer passes `background: true` |
 
 ### Regression tests worth knowing about
 

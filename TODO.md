@@ -19,16 +19,10 @@ Known bugs, most visible to traders first. Found during the code review of
   Where: `loadBars` in `gexdash/static/app.js` sets `state.zoom = null` on
   every call, the timed refresh included.
 
-- [ ] **Network errors come back as a generic server error instead of
-  "provider failed".** Timeouts and refused connections are never wrapped as
-  `ProviderError`, so:
-  - `/api/spot` and `/api/exposure` return 500 instead of 502;
-  - the live-spot fallback in `_build_payload` doesn't kick in;
-  - `/api/history`, `/api/technicals` and `/api/breadth` return 500 instead
-    of `{"available": false}` with a reason.
-
-  A cached chain still covers it. `docs/api.md` notes the current behaviour.
-  Where: `_get` and `SchwabAuth.refresh` in `gexdash/providers/schwab.py`.
+- [x] **Network errors come back as a generic server error instead of
+  "provider failed".** Fixed: `_get` and the token refresh in
+  `gexdash/providers/schwab.py` now wrap timeouts, refused connections and
+  non-JSON bodies as `ProviderError` (`tests/test_schwab_auth.py`).
 
 - [ ] **`crosscheck` crashes when the provider gives only one of delta or
   gamma.** `CrossCheckReport.__str__` raises a TypeError in either case.

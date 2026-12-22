@@ -26,6 +26,14 @@ pip install -e .                  # Python 3.11+
 python -m gexdash.server          # http://127.0.0.1:8420
 ```
 
+Or in Docker, with everything it stores kept in Postgres:
+
+```bash
+docker compose up -d --build      # http://127.0.0.1:8420, Postgres on 127.0.0.1:5433
+```
+
+See [Storage and Docker](#storage-and-docker).
+
 Runs immediately with a synthetic provider — no credentials, no market hours.
 The banner says `SYNTHETIC — NOT MARKET DATA` when it is not real. For live
 data, [connect Schwab](docs/how-to-use.md#2-connect-schwab-for-live-data): it is
@@ -57,6 +65,7 @@ invented. The VIX view never uses it: its numbers are CBOE's, or Schwab's.*
 | **Chart** | Full-width chart, 1-minute to weekly: SMMA 20/50/100/200, EMA 9, Bollinger 20/2 + 20/3, Supertrend, volume + volume profile, RSI, MACD, VAMS ribbons, ranges and signals | Reading trend and position for QQQ, SPY, USO, ES, NQ |
 | **VIX Term Structure** | The VX futures curve (last, settle, previous close, day range) with VIX9D/VIX/VIX3M/VIX6M/VIX1Y/VIXMO and HV10/20/30 lines, beside daily VIX1D (or VIX9D, VIX, VIX3M, VIX6M) candles with the 200-week average and RSI 14 | Contango or backwardation, and what the shortest-dated vol is doing |
 | **Gamma History** | Net dealer gamma per day since 2011 for SPX (from an imported CSV) and for QQQ (from the chains gexdash has stored), with the latest value marked across the chart | Whether dealers are long or short gamma, and how unusual that is |
+| **P-Bars** | Every open p-bar of QQQ, SPY, the 25 largest Nasdaq-100 holdings and the 30 Dow stocks in one table, ranked by the chance of a touch by day 10 or in the next 4 hours, with the rows over a chosen threshold highlighted | Which stray-wick targets are near enough to be reached, across 49 tickers at once |
 
 **Any ticker.** Type a symbol into the top bar's search, on any view: `AAPL`, `BRK.B`, `$RUT`, `/CL`. The seven above carry verified
 specs. Anything else is priced on stated generic ones: an equity or ETF at
@@ -170,7 +179,10 @@ Override per instrument without editing code:
 
 ³ **ES and NQ exposure does not work on Schwab.** The maths is implemented and
 tested, but only against the mock provider. Schwab's `/chains` answers `400`
-for `/ES` and `/NQ` (checked 2026-11-23). Their price history does load: a
+for `/ES` and `/NQ`, and for their dated contracts (checked 2026-11-23, and
+again on 2026-12-20 with the futures market open). Their live quotes do load:
+Schwab answers `/ES` as the active contract (`/ESH27`), and gexdash reads it
+back as `/ES`. Their price history loads too: a
 series whose last price fails the instrument's plausibility band is refused,
 because bare `ES` is Eversource Energy, and one that passes is drawn with an
 "unverified" note. It is the front month. Both charts adjust it for
@@ -455,6 +467,47 @@ synthetic provider's random walk it sits inside, as it should. Thresholds are in
 
 ---
 
+## Storage and Docker
+
+Schwab serves no past open interest: once a day passes, its chain is gone. So
+gexdash keeps what it fetches: each day's option chain (open interest, IV and
+volume for every contract), net gamma per day, the A/D samples behind the
+breadth line, every p-bar the scan or a chart has found and what became of
+it, your studies and your imported gamma history.
+
+| | Where it is kept |
+|---|---|
+| `GEXDASH_DATABASE_URL` unset (the default) | SQLite and files in `~/.gexdash`: `chains.db`, `studies.json`, `gamma/*.csv` |
+| `GEXDASH_DATABASE_URL=postgresql://…` | All of it in Postgres. Needs `pip install -e ".[postgres]"` |
+
+Either way the Schwab login stays a file in `~/.gexdash`
+(`schwab_token.json`): it is a credential, and database dumps get shared.
+
+`compose.yaml` runs the server and a Postgres 17 database:
+
+```bash
+docker compose up -d --build      # build the image, start both
+docker compose logs -f app        # the server's log
+python -m gexdash.db status       # (on the host, with GEXDASH_DATABASE_URL set) what the database holds
+docker compose down               # stop; the data stays in the pgdata volume
+```
+
+- Settings come from `.env`, as for a local install. Both ports listen on
+  127.0.0.1 only: the app on 8420, Postgres on 5433
+  (`psql -h 127.0.0.1 -p 5433 -U gexdash`, password `gexdash`; set
+  `GEXDASH_DB_PASSWORD` to change it before the first start).
+- `~/.gexdash` is mounted at `/data`, so a Schwab login made on the host works
+  in the container and the other way round. Point `GEXDASH_DATA` elsewhere to
+  keep them apart.
+- On its first start against an empty database the server copies in what a
+  local install stored in `~/.gexdash` (chains, net gamma, breadth, p-bars,
+  studies, imported CSVs), once, and leaves the files as they were. Run
+  `python -m gexdash.db import-local` to copy again; it skips what is there.
+- Stop a host server first (`gexdash` on port 8420), or set
+  `GEXDASH_APP_PORT`.
+- Open interest by strike is a view: `SELECT * FROM daily_open_interest
+  WHERE instrument = 'SPX' AND snapshot_day = '2026-12-18'`.
+
 ## Layout
 
 ```
@@ -471,6 +524,7 @@ gexdash/
   gamma.py        Gamma History view: net gamma per stored chain, and the imported CSV
   playbook.py     Playbook card: an analyst's read of the greeks by rule -- checks, target, volume, zone
   pbars.py        Chart view: P-Bars pane, stray-wick targets with the day each one closed
+  pbarscan.py     P-Bars view: QQQ & SPY, the Nasdaq-100 top 25 and Dow 30 lists, one row per open p-bar
   greeks.py       vectorized Black-Scholes; Black-76 via the q = r identity
   american.py     CRR binomial — bounds the SPY/QQQ approximation error
   exposure.py     exposure surface, walls, flip, max pain, regime
@@ -479,11 +533,13 @@ gexdash/
   instruments.py  per-instrument specs
   sessions.py     US exchange session dates and market phase
   autosave.py     saves the index option chains each trading day while the server runs
-  store.py        SQLite chain cache, CachedProvider, degraded-feed policy
+  store.py        SQLite chain cache, p-bar record, CachedProvider, degraded-feed policy
+  pgstore.py      the same store in Postgres, plus studies and imported gamma history
+  db.py           which store is used (GEXDASH_DATABASE_URL), the one-time local import, its CLI
   crosscheck.py   diff our greeks against the provider's
   server.py       FastAPI + SSE
   providers/      mock (synthetic) and schwab
-  static/         dashboard + ui.js + technicals.js + pbars.js + playbook.js + vix.js + gammahist.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
+  static/         dashboard + ui.js + technicals.js + pbars.js + playbook.js + vix.js + gammahist.js + pbarscan.js + astro.js + draw.js + tz.js — no build step, no CDN, no chart library
 docs/             how-to-use · api · methodology · data-sources · architecture
   images/         the guide's screenshots (synthetic data)
   media/          the narrated tour (MP4 + subtitles) and the README preview GIF
@@ -501,7 +557,15 @@ comfortably inside the 2 s stream interval. `scipy` is not a dependency.
 ## Tests
 
 ```bash
-python -m pytest tests/ -q      # 583 tests, ~16s
+python -m pytest tests/ -q      # 880 tests, ~25s
+```
+
+The 15 Postgres tests skip unless `GEXDASH_TEST_DATABASE_URL` names a database
+(each test works in a schema of its own, dropped afterwards):
+
+```bash
+docker compose up -d db
+GEXDASH_TEST_DATABASE_URL=postgresql://gexdash:gexdash@127.0.0.1:5433/gexdash python -m pytest tests/ -q
 ```
 
 Covering finite-difference validation of all six greeks, the Black-76

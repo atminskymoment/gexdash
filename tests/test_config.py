@@ -100,6 +100,24 @@ def test_settings_report_never_prints_a_secret(monkeypatch):
     assert "schwab" in flat                   # non-secrets are shown
 
 
+def test_the_database_url_is_shown_without_its_password(monkeypatch):
+    monkeypatch.setenv("GEXDASH_DATABASE_URL", "postgresql://gexdash:hunter2pw@db:5432/gexdash")
+    (row,) = [r for r in settings_report() if r[0] == "GEXDASH_DATABASE_URL"]
+    assert row[1] == "postgresql://gexdash:***@db:5432/gexdash"
+
+
+@pytest.mark.parametrize("url, shown", [
+    ("postgresql://u:p%40ss@h/db", "postgresql://u:***@h/db"),
+    ("postgresql://u:pw@h:5433/db?sslmode=require", "postgresql://u:***@h:5433/db?sslmode=require"),
+    ("postgresql://u@h/db", "postgresql://u@h/db"),
+    ("postgresql:///db", "postgresql:///db"),
+    (None, None),
+])
+def test_redact_hides_only_the_password(url, shown):
+    from gexdash.db import redact
+    assert redact(url) == shown
+
+
 def test_report_covers_every_known_key():
     assert {k for k, _, _ in settings_report()} == KNOWN_KEYS
 
@@ -170,6 +188,59 @@ def test_expired_refresh_token_is_reported_not_retried(tmp_path):
     assert a.status()["refresh_expired"] is True
     with pytest.raises(NotAuthenticated, match="7-day refresh token has expired"):
         a.access_token()
+
+
+def test_threads_finding_the_token_lapsed_refresh_it_once(tmp_path, monkeypatch):
+    """The server fetches from worker threads, the P-Bars scan six at once.
+    Each refreshing on its own wrote the file together with the others, and
+    left one token with the end of another after it: not JSON, so the next
+    start read it as "not logged in" (seen 2026-12-20)."""
+    import threading
+
+    import httpx
+
+    a = _auth(tmp_path)
+    a._save({"access_token": "old", "refresh_token": "r", "expires_in": 1800}, new_consent=True)
+    a._token["expires_at"] = 0                      # the access token has lapsed
+    calls = []
+
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"access_token": f"new{len(calls)}", "expires_in": 1800}
+
+    def post(*args, **kwargs):
+        calls.append(1)
+        time.sleep(0.05)                            # long enough for the others to arrive
+        return Resp()
+
+    monkeypatch.setattr(httpx, "post", post)
+    got, start = [], threading.Barrier(8)
+
+    def worker():
+        start.wait()
+        got.append(a.access_token())
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1, "one refresh, not one per thread"
+    assert got == ["new1"] * 8
+    on_disk = json.loads((tmp_path / "tok.json").read_text())
+    assert on_disk["access_token"] == "new1" and on_disk["refresh_token"] == "r"
+
+
+def test_the_token_file_is_replaced_whole(tmp_path):
+    """Written to a temporary file and renamed: a shorter token never keeps
+    the tail of a longer one, and nothing is left behind."""
+    a = _auth(tmp_path)
+    a._save({"access_token": "x" * 500, "refresh_token": "r", "expires_in": 1800}, new_consent=True)
+    a._save({"access_token": "y", "refresh_token": "r", "expires_in": 1800})
+    assert json.loads((tmp_path / "tok.json").read_text())["access_token"] == "y"
+    assert [p.name for p in tmp_path.iterdir()] == ["tok.json"]
+    assert oct((tmp_path / "tok.json").stat().st_mode)[-3:] == "600"
 
 
 def test_token_file_is_not_world_readable(tmp_path):

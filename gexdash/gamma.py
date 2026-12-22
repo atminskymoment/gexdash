@@ -15,7 +15,8 @@ stored expiry up to 60 days out. Contracts expiring on the session date itself
 are left out: a snapshot taken after the close no longer has them, one taken
 in the morning does, and the series would jump with the time of the fetch.
 
-**imported**: a CSV the reader supplies, kept at
+**imported**: a CSV the reader supplies, kept in Postgres when
+``GEXDASH_DATABASE_URL`` is set (``db.py``), else at
 ``$GEXDASH_HOME/gamma/<SYMBOL>.csv``. Any file with a date column and a gamma
 column works. SqueezeMetrics publishes one for the S&P 500 (``DIX.csv``, the CSV
 button at https://squeezemetrics.com/monitor/dix), daily from May 2011. gexdash
@@ -34,7 +35,7 @@ import os
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import exposure
+from . import db, exposure
 from .exposure import ExposureConfig
 from .sessions import EXCHANGE_TZ, previous_session
 from .store import ChainStore, _has_open_interest
@@ -143,6 +144,10 @@ def save_import(symbol: str, text: str) -> dict:
     previous one whole: merging files from two vendors would splice two models."""
     path = import_path(symbol)
     parsed = parse_csv(text)
+    pg = db.pg_store()
+    if pg is not None:
+        pg.save_gamma_import(symbol, parsed)
+        return parsed
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".csv.tmp")
     tmp.write_text(text, encoding="utf-8")
@@ -153,6 +158,9 @@ def save_import(symbol: str, text: str) -> dict:
 def load_import(symbol: str) -> dict | None:
     """The imported series, or None when there is none."""
     path = import_path(symbol)
+    pg = db.pg_store()
+    if pg is not None:
+        return pg.load_gamma_import(symbol)
     if not path.exists():
         return None
     return parse_csv(path.read_text(encoding="utf-8"))

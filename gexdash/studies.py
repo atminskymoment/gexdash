@@ -1,8 +1,9 @@
 """User studies: thinkScript scripts saved for the Chart view.
 
 Each study is a name, its script, any input values the reader changed, and
-whether it is on. They are kept in ``$GEXDASH_HOME/studies.json`` (``~/.gexdash``
-by default), resolved per call and created on the first save, so importing
+whether it is on. They are kept in Postgres when ``GEXDASH_DATABASE_URL`` is
+set (``db.py``), else in ``$GEXDASH_HOME/studies.json`` (``~/.gexdash`` by
+default), resolved per call and created on the first save, so importing
 this module touches nothing. A script is parsed before it is saved: one that
 cannot run is refused with its line and column rather than stored broken.
 
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import thinkscript
+from . import db, thinkscript
 from .thinkscript import ThinkScriptError
 
 MAX_STUDIES = 50
@@ -41,6 +42,9 @@ class StudyNotFound(KeyError):
 
 
 def _load() -> list[dict]:
+    pg = db.pg_store()
+    if pg is not None:
+        return [s for s in pg.load_studies() if isinstance(s, dict) and "id" in s and "script" in s]
     path = studies_path()
     if not path.exists():
         return []
@@ -53,6 +57,10 @@ def _load() -> list[dict]:
 
 
 def _save(items: list[dict]) -> None:
+    pg = db.pg_store()
+    if pg is not None:
+        pg.save_studies(items)
+        return
     path = studies_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")

@@ -327,13 +327,13 @@ function renderNoExposure(symbol, reason) {
 /** One exposure fetch (/api/exposure) with the current filters, drawn by
  *  render(). Used at startup, after Refresh, and for filter changes while
  *  the stream is paused; while streaming, each SSE message goes through
- *  render() instead. The mounted view is greyed (.stale) while it runs, and
- *  on failure the last good render stays on screen under an error notice. */
+ *  render() instead. Every caller is something the reader did (a symbol,
+ *  a filter, Refresh), so the mounted view dims if it is slow (uiBusy); on
+ *  failure the last good render stays on screen under an error notice. */
 async function load() {
-  const host = activeMain();
-  // Only the exposure views draw this payload; greying the Chart or VIX
+  // Only the exposure views draw this payload; dimming the Chart or VIX
   // view while a chain loads would mark data as stale that is not.
-  if (state.view === "terminal" || state.view === "columns") host.classList.add("stale");
+  const done = state.view === "terminal" || state.view === "columns" ? uiBusy(activeMain()) : null;
   try {
     const res = await fetch(`/api/exposure?${params()}`);
     const body = await res.json();
@@ -347,7 +347,7 @@ async function load() {
     if (!state.data || state.data.instrument !== state.symbol) renderNoExposure(state.symbol, err.message);
     else notice(err.message, true);
   } finally {
-    host.classList.remove("stale");
+    done?.();
   }
 }
 
@@ -411,7 +411,7 @@ function notice(msg, isError, allowHtml) {
 
 /* --------------------------------------------------------------- render */
 
-const VIEWS = ["terminal", "columns", "chart", "vix", "gamma"];
+const VIEWS = ["terminal", "columns", "chart", "vix", "gamma", "pbars"];
 /** The mounted view's container: #view-terminal, #view-columns or #view-chart. */
 const activeMain = () => $(`view-${state.view}`);
 
@@ -492,9 +492,11 @@ setInterval(renderClock, 1000);
 
 /** Over the weekend, the time left until the market opens and refreshing
  *  starts again, in place of the session phase. Also parks a running stream
- *  when the market closes and starts a parked one when it opens. */
+ *  when the market closes and starts a parked one when it opens, and on
+ *  opening reloads the mounted view at once (hours.js, mktRefreshOnOpen). */
 function renderOpens() {
   const now = mktNow(), opens = mktReopens(now), el = $("clock-opens");
+  if (mktJustOpened(opens)) mktRefreshOnOpen();
   el.hidden = opens === null;
   $("clock-phase").hidden = $("clock-next").hidden = opens !== null;
   if (opens !== null) {
@@ -1955,8 +1957,8 @@ function setView(view, { reload = true } = {}) {
   uiShowSymbol(state.view === "chart" ? tech.symbol : state.symbol);
   $("f-symbol").placeholder = state.view === "chart" ? "Chart symbol" : "Search ticker";
 
-  // The VIX and Gamma History views have no ticker of their own to search for.
-  $("f-symbol").disabled = state.view === "vix" || state.view === "gamma";
+  // The VIX, Gamma History and P-Bars views have no ticker of their own to search for.
+  $("f-symbol").disabled = ["vix", "gamma", "pbars"].includes(state.view);
 
   // A hidden container reports clientWidth 0, so every chart laid out while
   // the view was hidden has degenerate geometry. Switching must re-render,
@@ -1985,6 +1987,13 @@ function setView(view, { reload = true } = {}) {
     renderGamma();
     loadGamma();
   }
+  if (state.view === "pbars") {
+    renderPbarScan();
+    if (!ps.loading) loadPbarScan();
+    startPbarScanTimer();
+  } else {
+    stopPbarScanTimer();
+  }
 }
 
 /* --------------------------------------------------------------- events */
@@ -2000,7 +2009,7 @@ uiInitSearch({
   commit: (sym) => (state.view === "chart" ? techSelectSymbol(sym) : selectSymbol(sym)),
 });
 
-["view-terminal-btn", "view-columns-btn", "view-chart-btn", "view-vix-btn", "view-gamma-btn"].forEach((id) =>
+VIEWS.map((v) => `view-${v}-btn`).forEach((id) =>
   $(id).addEventListener("click", () => setView($(id).dataset.view)));
 
 ["chk-levels", "chk-vwap", "chk-fit"].forEach((id) =>
@@ -2173,6 +2182,7 @@ tzOnChange(() => {
   if (state.view === "chart") renderTechnicals();
   else if (state.view === "vix") renderVix();
   else if (state.view === "gamma") renderGamma();
+  else if (state.view === "pbars") renderPbarScan();
   else if (state.view === "terminal" && state.bars) renderPriceChart();
 });
 $("f-tz").addEventListener("change", (e) => {
@@ -2211,6 +2221,7 @@ initTechnicals();
 initPlaybook();
 initVix();
 initGamma();
+initPbarScan();
 drawInit("terminal", $("price-chart"));
 drawToolbar($("draw-bar-terminal"), $("price-chart"), $("draw-frame-terminal"));
 setView(urlParams.get("view") || storeGet("gexdash-view") || "terminal", { reload: false });

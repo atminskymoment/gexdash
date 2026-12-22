@@ -394,7 +394,7 @@ def test_the_shell_has_a_sidebar_for_views_and_one_search():
         html = c.get("/").text
         assert c.get("/static/ui.js").status_code == 200
     nav = html[html.index('<aside class="sidenav"'):html.index("</aside>")]
-    for v in ("terminal", "columns", "chart", "vix", "gamma"):
+    for v in ("terminal", "columns", "chart", "vix", "gamma", "pbars"):
         assert f'id="view-{v}-btn"' in nav and f'data-view="{v}"' in nav
     assert "VIX Term Structure" in nav and 'id="view-vix"' in html
     assert "Gamma History" in nav and 'id="view-gamma"' in html

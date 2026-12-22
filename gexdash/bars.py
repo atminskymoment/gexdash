@@ -5,8 +5,9 @@ provider protocol does not cover. It is kept **optional** on purpose:
 
 * Everything the exposure engine produces works without it. The price panel is
   presentation.
-* The Schwab futures path is already unverified for chains, and price history
-  for ``/ES`` / ``/NQ`` will very likely fail the same way.
+* Not every provider serves every symbol's history. (Schwab does serve
+  ``/ES`` and ``/NQ`` history, as the active contract, though it refuses
+  their option chains: checked 2026-12-20.)
 
 So a provider that cannot serve bars raises
 :class:`~gexdash.providers.base.PriceHistoryUnavailable`, and the UI renders

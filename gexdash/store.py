@@ -1,4 +1,8 @@
-"""Thin on-disk chain cache.
+"""Thin on-disk chain cache, and the app's other stored data.
+
+This is the SQLite store, under ``GEXDASH_HOME``. With
+``GEXDASH_DATABASE_URL`` set the same interface is served from Postgres
+instead (``pgstore.py``); ``db.open_store`` picks.
 
 Open interest is an OCC once-daily figure, so the chain pull *is* the
 snapshot. This avoids re-hitting the provider on every dashboard reload, and
@@ -63,7 +67,73 @@ CREATE TABLE IF NOT EXISTS gamma_daily (
     gex          REAL,
     PRIMARY KEY (instrument, snapshot_day)
 );
+
+CREATE TABLE IF NOT EXISTS pbar (
+    symbol          TEXT NOT NULL,
+    session         TEXT NOT NULL,
+    side            TEXT NOT NULL,
+    bar_time        TEXT NOT NULL,
+    tip             REAL NOT NULL,
+    ref             REAL NOT NULL,
+    move            REAL NOT NULL,
+    status          TEXT NOT NULL,
+    days            INTEGER,
+    end_time        TEXT,
+    opp             REAL,
+    opp_time        TEXT,
+    chance          REAL,
+    chance_4h       REAL,
+    opp_chance_4h   REAL,
+    chance_4h_start REAL,
+    price           REAL,
+    first_seen      TEXT NOT NULL,
+    last_seen       TEXT NOT NULL,
+    PRIMARY KEY (symbol, session, side, bar_time)
+);
 """
+
+#: What a stored p-bar row carries, in this order (both stores).
+PBAR_FIELDS = ("symbol", "session", "side", "time", "tip", "ref", "move", "status", "days", "end_time",
+               "opp", "opp_time", "chance", "chance_4h", "opp_chance_4h", "chance_4h_start", "price",
+               "first_seen", "last_seen")
+
+#: A p-bar that no longer shows on the latest bars: the bar it was found on,
+#: or the one after it, changed (the next bar was still forming, or the feed
+#: corrected it). Kept, so a target that was on screen is not silently lost.
+WITHDRAWN = "withdrawn"
+
+
+def snapshot_day(store, chain: OptionChain) -> date:
+    """The day a chain is filed under when none is given (both stores).
+
+    The date part of ``chain.asof``, which providers set in UTC -- so it is
+    the UTC date of the fetch, not the exchange session date. One exception:
+    after the 16:00 ET close a chain has lost the contracts that expired that
+    day, so it does not replace one fetched earlier that day. It is filed
+    under the next date instead, which still makes it the newest, and the
+    next day's fetch replaces it.
+    """
+    day = chain.asof.date()
+    before = dict((d, f) for d, f, _ in store.snapshot_index(chain.instrument.key)).get(day)
+    if before is not None and _after_close(chain.asof) and not _after_close(datetime.fromisoformat(before)):
+        day += timedelta(days=1)
+    return day
+
+
+def oi_coverage(chain: OptionChain) -> float:
+    """Share of contracts carrying open interest (0.0 for an empty chain)."""
+    oi = np.nan_to_num(chain.open_interest)
+    return float((oi > 0).sum()) / oi.size if oi.size else 0.0
+
+
+def pbar_row(symbol: str, session: str, item: dict, price: float | None) -> dict:
+    """A ``pbars.find`` item as a stored row, without the two seen times."""
+    return {"symbol": symbol, "session": session, "side": item["side"], "time": item["time"],
+            "tip": item["tip"], "ref": item["ref"], "move": item["move"], "status": item["status"],
+            "days": item.get("days"), "end_time": item.get("end_time"), "opp": item.get("opp"),
+            "opp_time": item.get("opp_time"), "chance": item.get("chance"),
+            "chance_4h": item.get("chance_4h"), "opp_chance_4h": item.get("opp_chance_4h"),
+            "chance_4h_start": item.get("chance_4h_start"), "price": price}
 
 
 def _after_close(at: datetime) -> bool:
@@ -88,14 +158,36 @@ class ChainStore:
     when the page asks for exposure, bars and breadth at once.
     """
 
-    def __init__(self, path: Path | str | None = None) -> None:
+    backend = "sqlite"
+
+    def __init__(self, path: Path | str | None = None, *, readonly: bool = False) -> None:
         self.path = Path(path) if path else default_db_path()
+        self._lock = threading.RLock()
+        if readonly:
+            # For copying an existing database elsewhere (db.import_local):
+            # opened as it is, never created or changed.
+            self._conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
-        self._lock = threading.RLock()
         with self._lock:
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
+
+    def health(self) -> dict:
+        """Which store this is and whether it answers."""
+        try:
+            with self._lock:
+                self._conn.execute("SELECT 1").fetchone()
+            return {"backend": self.backend, "ok": True, "path": str(self.path)}
+        except sqlite3.Error as exc:
+            return {"backend": self.backend, "ok": False, "path": str(self.path), "error": str(exc)}
+
+    def instruments(self) -> list[str]:
+        """Every instrument with a stored snapshot."""
+        with self._lock:
+            rows = self._conn.execute("SELECT DISTINCT instrument FROM chain_snapshot ORDER BY 1").fetchall()
+        return [r[0] for r in rows]
 
     def close(self) -> None:
         """Close the database connection."""
@@ -107,20 +199,10 @@ class ChainStore:
     def save(self, chain: OptionChain, provider: str, day: date | None = None) -> None:
         """Store a chain as the snapshot for ``day``, replacing any row for it.
 
-        ``day`` defaults to the date part of ``chain.asof``, which providers
-        set in UTC -- so it is the UTC date of the fetch, not the exchange
-        session date.
-
-        One exception: after the 16:00 ET close a chain has lost the contracts
-        that expired that day, so it does not replace one fetched earlier that
-        day. It is filed under the next date instead, which still makes it the
-        newest, and the next day's fetch replaces it.
+        ``day`` defaults to :func:`snapshot_day`.
         """
         if day is None:
-            day = chain.asof.date()
-            before = dict((d, f) for d, f, _ in self.snapshot_index(chain.instrument.key)).get(day)
-            if before is not None and _after_close(chain.asof) and not _after_close(datetime.fromisoformat(before)):
-                day += timedelta(days=1)
+            day = snapshot_day(self, chain)
         payload = json.dumps(
             {
                 "strike": chain.strike.tolist(),
@@ -306,6 +388,62 @@ class ChainStore:
                 (key, day.isoformat(), row["fetched_at"], row["method"], row["session"], row["spot"], row["gex"]),
             )
             self._conn.commit()
+
+    # ------------------------------------------------------------------
+    # P-bars (pbars.py), as each scan or chart found them. One row per
+    # p-bar, kept after it closes or expires: the record of every target
+    # that was on screen, and what the P-Bars view falls back on when a
+    # stock's bars do not load.
+    # ------------------------------------------------------------------
+
+    def save_pbars(self, symbol: str, session: str, items: list[dict], *, price: float | None,
+                   since: str | None, seen_at: datetime | None = None) -> None:
+        """Record what ``pbars.find`` found on bars from ``since`` on.
+
+        Each p-bar is added, or brought up to date keeping its ``first_seen``.
+        An open one stored earlier from inside that span that was not found
+        again is marked :data:`WITHDRAWN`.
+        """
+        seen = (seen_at or datetime.now(timezone.utc)).isoformat()
+        rows = [pbar_row(symbol, session, it, price) for it in items]
+        cols = PBAR_FIELDS[:-2]
+        with self._lock:
+            for r in rows:
+                self._conn.execute(
+                    f"INSERT INTO pbar ({', '.join(c if c != 'time' else 'bar_time' for c in cols)}, first_seen, last_seen) "
+                    f"VALUES ({', '.join('?' * (len(cols) + 2))}) "
+                    "ON CONFLICT (symbol, session, side, bar_time) DO UPDATE SET "
+                    + ", ".join(f"{c} = excluded.{c}" for c in cols[4:]) + ", last_seen = excluded.last_seen",
+                    (*(r[c] for c in cols), seen, seen),
+                )
+            if since is not None:
+                found = {(r["side"], r["time"]) for r in rows}
+                stale = self._conn.execute(
+                    "SELECT side, bar_time FROM pbar WHERE symbol = ? AND session = ? AND status = 'open' "
+                    "AND bar_time >= ?", (symbol, session, since)).fetchall()
+                for side, bar_time in stale:
+                    if (side, bar_time) not in found:
+                        self._conn.execute(
+                            "UPDATE pbar SET status = ?, last_seen = ? WHERE symbol = ? AND session = ? "
+                            "AND side = ? AND bar_time = ?", (WITHDRAWN, seen, symbol, session, side, bar_time))
+            self._conn.commit()
+
+    def pbar_history(self, symbol: str | None = None, *, session: str | None = None,
+                     status: str | None = None, since: str | None = None, limit: int = 500) -> list[dict]:
+        """Stored p-bars, newest bar first, filtered by any of the arguments."""
+        where, args = [], []
+        for col, val in (("symbol", symbol), ("session", session), ("status", status)):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        if since is not None:
+            where.append("bar_time >= ?")
+            args.append(since)
+        sql = (f"SELECT symbol, session, side, bar_time, {', '.join(PBAR_FIELDS[4:])} FROM pbar"
+               + (f" WHERE {' AND '.join(where)}" if where else "") + " ORDER BY bar_time DESC LIMIT ?")
+        with self._lock:
+            rows = self._conn.execute(sql, (*args, limit)).fetchall()
+        return [dict(zip(PBAR_FIELDS, r)) for r in rows]
 
 
 #: Shown verbatim in the UI, so it says what happened and what is on screen.

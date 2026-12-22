@@ -27,6 +27,7 @@ data, so their prices are invented.
 7. [Drawing on the charts](#7-drawing-on-the-charts)
    · [VIX Term Structure](#vix-term-structure)
    · [Gamma History](#gamma-history)
+   · [P-Bars](#p-bars-view)
 8. [Time zone](#8-time-zone)
 9. [Light and dark](#9-light-and-dark)
 10. [Links you can share](#10-links-you-can-share)
@@ -54,6 +55,20 @@ the top bar carries a **Synthetic data** badge and every chart says so too.
 
 To use a different address or port, set `GEXDASH_HOST` or `GEXDASH_PORT`
 (see [`.env.example`](../.env.example)).
+
+**In Docker instead**, with Postgres keeping everything gexdash stores: install
+Docker Desktop, then in the `gexdash` folder run
+
+```bash
+docker compose up -d --build
+```
+
+and open the same address. It reads your `.env` and uses the Schwab login in
+`~/.gexdash`, so one made either way works for both. On its first start it
+copies in the chains, p-bars and studies a local install saved, once. Stop a
+local `gexdash` first: both want port 8420. `docker compose down` stops it; the
+data stays. More in the README's
+[Storage and Docker](../README.md#storage-and-docker).
 
 ## 2. Connect Schwab for live data
 
@@ -106,7 +121,7 @@ exposure is computed.
 
 | Item | What it does |
 |---|---|
-| **Terminal · Columns · Chart · VIX Term Structure · Gamma History** | Switches the view. Your choice is remembered. |
+| **Terminal · Columns · Chart · VIX Term Structure · Gamma History · P-Bars** | Switches the view. Your choice is remembered. |
 | **Connect Schwab** | The [connection page](#2-connect-schwab-for-live-data). |
 | **API docs · How to use** | The interactive API reference, and this guide. |
 | **Collapse** | Shrinks the sidebar to an icon rail, with each item's name as a tooltip. Remembered; narrow windows start on the rail. |
@@ -370,7 +385,7 @@ What to keep in mind:
   arithmetic says the reverse, and the card says so beside the number.
 - Charm needs the previous trading day's chain. While it runs, gexdash saves SPX,
   SPY, NDX and QQQ soon after the open and again at 15:20 ET, about 3 MB a day in
-  `~/.gexdash/chains.db`, and the card says when. It cannot save while it is closed
+  `~/.gexdash/chains.db` (or in Postgres, under Docker), and the card says when. It cannot save while it is closed
   or the computer is asleep. Without a saved chain charm is left unjudged and the
   verdict stops at *bullish*. `GEXDASH_SAVE_CHAINS` in `.env` changes the list, and
   `off` stops it.
@@ -418,8 +433,9 @@ futures). Intraday charts refresh every 30 seconds while the market is open.
 
 Nothing refreshes by itself from Friday 20:00 ET, when after-hours trading ends, to
 Sunday 18:00 ET, when futures reopen. The header then counts down to the open.
-Reloading the page or picking a symbol still loads, and **Stream**, if it is on,
-starts by itself at the open. Holidays are not taken into account.
+At 18:00 the view on screen reloads at once, and **Stream**, if it is on,
+starts by itself. Reloading the page or picking a symbol still loads at any
+time. Holidays are not taken into account.
 
 ![QQQ, five days of 15-minute bars](images/chart-intraday.png)
 
@@ -572,6 +588,42 @@ Each chart draws one source, chosen by the tabs when there are two:
 
 The sources are different models. Compare a day with other days of the same
 source, not with the other source or another vendor's chart.
+
+### P-Bars view
+
+Every open [p-bar](#p-bars) of QQQ, SPY, the 25 largest Nasdaq-100 holdings and
+the 30 Dow stocks, in one table: 49 tickers, as the two stock lists share 8. Each is found on
+that stock's 5-minute extended-hours bars, exactly as the Chart view's P-Bars
+pane finds it.
+
+| Control | What it does |
+|---|---|
+| **All · QQQ & SPY · Nasdaq-100 top 25 · Dow 30** | Which tickers' p-bars are listed |
+| **Chance: By day 10 · Next 4 hours** | Which chance ranks the table and decides the highlight. By day 10 is the chance of a touch in the trading days the p-bar has left; the 4-hour one is the next four trading hours, so it is lower |
+| **Highlight ≥ 30% … ≥ 80%** | Rows whose chance is at least this are shaded green and tagged. 50% is the default: more likely than not |
+| **Highlighted only** | Hides the other rows |
+| **Rescan** | Fetches every stock again. The view also rescans every 3 minutes while it is open, except from Friday 20:00 to Sunday 18:00 ET |
+
+Click a ticker to open it on the Chart view with the P-Bars pane on.
+**Opposite 4h** is the chance of reaching the same distance the other way;
+*reached* means price has already been there.
+
+A stock whose prices only jump between quotes (thin extended hours) gets no
+chance; it is named under the table and its rows are listed last. Stocks that
+fail to load are named under the table, grouped by the reason. If the reason
+is the Schwab login, the scan stops there rather than asking for each stock.
+
+Every p-bar the view finds is kept. When a stock fails to load, the p-bars it
+had open the last time it did are listed in its place, dimmed and tagged
+*stored, as of* that time. Their price and chances are from then, so they are
+never highlighted. The whole stored record is at `/api/pbars/history`.
+
+> The chance is distance, volatility and time only. A high one means the target
+> is near for how much that stock moves, not that the wick pulls price there.
+
+The two lists are fixed in `gexdash/pbarscan.py` with the date they were read
+(Invesco QQQ's holdings by weight, and the Dow's members). Edit them there when
+the indexes change.
 
 ## 8. Time zone
 

@@ -3,7 +3,7 @@
  * The look follows the AffectUI design system (affectui.com), recreated in
  * plain CSS in styles.css: its tokens, sizes and behaviours, not its React
  * components, so the dashboard keeps its no-build setup. This file holds the
- * three behaviours that need script:
+ * four behaviours that need script:
  *
  *  - Sidebar: expanded with labels, or an icon rail. The choice is
  *    remembered; with none made, narrow windows start on the rail. The width
@@ -18,6 +18,8 @@
  *    as suggestions. It commits on Enter or a pick, never on blur, and
  *    Escape puts back the symbol on screen. "/" focuses it from anywhere
  *    that is not itself a field.
+ *  - Busy views (uiBusy): a chart dims only while a load the reader asked
+ *    for is slow enough to notice. A timed refresh never dims anything.
  *
  * Load order: after tz.js, before the rest; nothing runs until app.js calls
  * uiInit(). Every top-level name carries a ui/UI_ prefix.
@@ -27,6 +29,13 @@ const UI_NAV_KEY = "gexdash-nav";
 const UI_RECENT_KEY = "gexdash-recent-symbols";
 /** Below this width the sidebar starts as a rail unless one was chosen. */
 const UI_RAIL_BELOW = 1100;
+/** A load answered within this many ms changes nothing on screen before the
+ *  new data: under about a second a wait does not break the reader's flow,
+ *  and an indicator that flashes on and off is itself the distraction. */
+const UI_BUSY_DELAY_MS = 500;
+/** Once a view is dimmed it stays dimmed at least this long, so a load that
+ *  ends just after the delay does not flicker. */
+const UI_BUSY_HOLD_MS = 500;
 
 /** True when the event's target is somewhere a key press is typing. */
 const uiTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName));
@@ -252,3 +261,37 @@ function uiInit() {
   uiInitSidebar();
   uiInitTooltips();
 }
+
+
+/* ------------------------------------------------------------------- busy */
+
+/** el -> { token, timer, shownAt }: the newest load on each element. */
+const uiBusyState = new WeakMap();
+
+/** Mark `el` busy (.stale, dimmed) for a load the reader asked for: a new
+ *  symbol, range or layer. Nothing changes for UI_BUSY_DELAY_MS, so a quick
+ *  answer simply replaces what is drawn; after that the view dims, and stays
+ *  dimmed at least UI_BUSY_HOLD_MS. Returns done(), to call when the load
+ *  ends however it ends. Only the newest load on an element clears it: an
+ *  older one's done() does nothing, and a load started while the view is
+ *  dimmed keeps it dimmed. Timed refreshes do not call this at all: the
+ *  chart on screen is still the newest there is, so it is left alone. */
+function uiBusy(el) {
+  if (!el) return () => {};
+  let st = uiBusyState.get(el);
+  if (!st) uiBusyState.set(el, (st = { token: 0, timer: 0, shownAt: 0 }));
+  const token = ++st.token;
+  clearTimeout(st.timer);                 // an older load's pending dim or undim
+  if (!el.classList.contains("stale")) {
+    st.timer = setTimeout(() => { el.classList.add("stale"); st.shownAt = performance.now(); }, UI_BUSY_DELAY_MS);
+  }
+  return function done() {
+    if (st.token !== token) return;       // a newer load owns the element
+    clearTimeout(st.timer);
+    if (!el.classList.contains("stale")) return;
+    const left = UI_BUSY_HOLD_MS - (performance.now() - st.shownAt);
+    if (left <= 0) el.classList.remove("stale");
+    else st.timer = setTimeout(() => el.classList.remove("stale"), left);
+  };
+}
+

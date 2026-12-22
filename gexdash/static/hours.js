@@ -2,9 +2,10 @@
  *
  * Extended hours and futures together trade from Sunday 18:00 ET, when futures
  * reopen, to Friday 20:00 ET, when after-hours trading ends. Outside that
- * nothing can change, so every automatic refresh (charts, VIX, Playbook, the
- * stream) asks mktPaused() first. Loading a page, picking a symbol or pressing
- * a button still fetches at any time.
+ * nothing can change, so every automatic refresh (charts, VIX, Playbook,
+ * P-Bars, the stream) asks mktPaused() first. Loading a page, picking a symbol
+ * or pressing a button still fetches at any time. At 18:00 Sunday the view on
+ * screen reloads at once (mktRefreshOnOpen) rather than on its next tick.
  *
  * Holidays are not modelled: futures trade through most of them.
  *
@@ -46,4 +47,32 @@ function mktPaused() { return mktReopens(mktNow()) !== null; }
 function mktLeft(ms) {
   const m = Math.max(1, Math.ceil(ms / 60_000));
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+}
+
+let mktWasPaused = null;
+
+/** True once, on the first call after the market opens. app.js's clock
+ *  calls it every second with mktReopens()'s answer. A page loaded while the
+ *  market is open never sees an opening; one left open over the weekend, or
+ *  woken from sleep after 18:00 Sunday, does. */
+function mktJustOpened(opens) {
+  const opened = mktWasPaused === true && opens === null;
+  mktWasPaused = opens !== null;
+  return opened;
+}
+
+/** The market just opened: reload what is on screen now instead of on each
+ *  view's next timer tick, which is up to 30s for the Chart and VIX views,
+ *  60s for the Playbook and 3 minutes for P-Bars. The Terminal's stream is
+ *  restarted by app.js's renderOpens just after this; its bars and internals
+ *  reload here unless the user paused it (no stream at all, rather than a
+ *  parked one). A hidden tab waits for its timers, as at any other time.
+ *  The load functions come from the view files, at call time. */
+function mktRefreshOnOpen() {
+  if (document.hidden) return;
+  if (state.view === "terminal" && state.stream) { loadBars(); loadBreadth(); }
+  if (state.view === "chart") loadTechnicals({ background: true });
+  if (state.view === "vix") loadVix({ background: true });
+  if (state.view === "pbars" && !ps.loading) loadPbarScan();
+  loadPlaybook(state.view);
 }

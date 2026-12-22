@@ -1,0 +1,71 @@
+# gexdash and its Postgres database, run locally:
+#
+#   docker compose up -d --build      # then open http://127.0.0.1:8420
+#   docker compose logs -f app        # the server's log
+#   docker compose down               # stop; the data stays in the pgdata volume
+#
+# Everything gexdash stores (option chains with each day's open interest, net
+# gamma, breadth, p-bars, studies, imported gamma history) is kept in Postgres,
+# in the "pgdata" volume. The Schwab login stays a file in GEXDASH_DATA
+# (default ~/.gexdash, the folder a local install uses), mounted at /data, so
+# a login made either way works for both. On its first start the app copies
+# whatever a local install stored there into Postgres, once.
+#
+# Settings come from .env, as for a local install (SCHWAB_APP_KEY,
+# SCHWAB_APP_SECRET, GEXDASH_PROVIDER ...). Both ports listen on 127.0.0.1
+# only. GEXDASH_DB_PASSWORD changes the database password; GEXDASH_DB_PORT the
+# host port Postgres is reachable on (psql -h 127.0.0.1 -p 5433 -U gexdash).
+name: gexdash
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gexdash
+      POSTGRES_USER: gexdash
+      POSTGRES_PASSWORD: ${GEXDASH_DB_PASSWORD:-gexdash}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${GEXDASH_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gexdash -d gexdash"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    image: gexdash:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # These win over .env: inside the container the server must listen on
+      # every interface, and keep its files in the mounted folder.
+      GEXDASH_DATABASE_URL: postgresql://gexdash:${GEXDASH_DB_PASSWORD:-gexdash}@db:5432/gexdash
+      GEXDASH_HOME: /data
+      GEXDASH_HOST: 0.0.0.0
+      GEXDASH_PORT: "8420"
+    # On Linux, set GEXDASH_UID to your own (id -u) so the container can
+    # read and write GEXDASH_DATA. Docker Desktop maps ownership itself.
+    user: "${GEXDASH_UID:-1000}"
+    volumes:
+      - ${GEXDASH_DATA:-${HOME}/.gexdash}:/data
+    ports:
+      - "127.0.0.1:${GEXDASH_APP_PORT:-8420}:8420"
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/api/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+volumes:
+  pgdata:

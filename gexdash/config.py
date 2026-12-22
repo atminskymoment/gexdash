@@ -34,6 +34,7 @@ KNOWN_KEYS = {
     "GEXDASH_PORT",
     "GEXDASH_EXERCISE_OVERRIDES",
     "GEXDASH_SAVE_CHAINS",
+    "GEXDASH_DATABASE_URL",
 }
 
 _SENSITIVE = ("KEY", "SECRET", "TOKEN", "PASSWORD")
@@ -113,7 +114,11 @@ def settings_report() -> list[tuple[str, str, str]]:
         if not value:
             rows.append((key, "(unset)", "-"))
             continue
-        shown = f"<set, {len(value)} chars>" if any(t in key for t in _SENSITIVE) else value
+        if key.endswith("DATABASE_URL"):
+            from .db import redact
+            shown = redact(value)       # where it points, never its password
+        else:
+            shown = f"<set, {len(value)} chars>" if any(t in key for t in _SENSITIVE) else value
         rows.append((key, shown, ".env" if key in in_file else "environment"))
     return rows
 

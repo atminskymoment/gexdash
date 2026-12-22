@@ -31,7 +31,10 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import sys
+import tempfile
+import threading
 import time
 import webbrowser
 from datetime import date, datetime, timezone
@@ -95,8 +98,44 @@ def _clean(value, default=None):
     return f
 
 
+#: CME contract months, January to December.
+_MONTH_CODES = "FGHJKMNQUVXZ"
+
+
+def _quote_node(data: dict, symbol: str) -> dict | None:
+    """The ``/quotes`` entry for ``symbol``, or None.
+
+    Schwab answers a futures root under its active contract, not under the
+    key that was asked for: ``/ES`` comes back as ``/ESH27`` (checked live on
+    2026-12-20, with ``/NQ`` as ``/NQH27``). So a root falls back to the one
+    entry spelled root + month code + year. Nothing looser: a loose match can
+    return another security (bare ``ES`` is Eversource Energy).
+    """
+    node = data.get(symbol)
+    if isinstance(node, dict):
+        return node
+    if symbol.startswith("/"):
+        dated = re.compile(re.escape(symbol) + f"[{_MONTH_CODES}]\\d{{1,2}}")
+        for key, node in data.items():
+            if isinstance(node, dict) and dated.fullmatch(key):
+                return node
+    return None
+
+
+#: What a futures chain request gets. thinkorswim trades options on futures;
+#: the market-data API does not serve them.
+_FUTURES_CHAIN_REFUSED = (
+    "Schwab's API does not serve options on futures: it refuses the {symbol} chain (400). "
+    "The quote and the price charts work. For exposure use the cash index or the ETF: "
+    "SPX or SPY for ES, NDX or QQQ for NQ."
+)
+
+
 class SchwabAuth:
     """OAuth2 token lifecycle with on-disk persistence."""
+
+    #: Seconds a failed refresh is answered from memory; see ``_refresh_failed``.
+    REFRESH_FAILURE_HOLD = 60.0
 
     def __init__(
         self,
@@ -110,6 +149,15 @@ class SchwabAuth:
         self.callback_url = callback_url or os.environ.get("SCHWAB_CALLBACK_URL", "https://127.0.0.1:8182")
         self.token_path = Path(token_path) if token_path else default_token_path()
         self._token: dict | None = None
+        #: One refresh at a time. The server fetches from worker threads (the
+        #: P-Bars scan six at once), and when the access token lapses each
+        #: would refresh and write the file together; see :meth:`_save`.
+        self._refresh_lock = threading.Lock()
+        #: (monotonic time, refresh token, error) of the last refresh that
+        #: failed. For :data:`REFRESH_FAILURE_HOLD` seconds the same error is
+        #: given again without asking Schwab: otherwise every thread that
+        #: waited on the lock repeats the refused request in turn.
+        self._refresh_failed: tuple[float, str | None, ProviderError] | None = None
 
     # ------------------------------------------------------------------
 
@@ -154,8 +202,19 @@ class SchwabAuth:
             token["refresh_issued_at"] + self.REFRESH_TOKEN_LIFETIME_DAYS * 86400
         )
 
+        # Written whole or not at all: to a private temporary file, then
+        # renamed over the old one. Two threads writing the file in place at
+        # once left one token with the end of the other after it (2026-12-20),
+        # which reads as "not logged in" on the next start.
         self.token_path.parent.mkdir(parents=True, exist_ok=True)
-        self.token_path.write_text(json.dumps(token, indent=2))
+        fd, tmp = tempfile.mkstemp(prefix=".schwab_token.", dir=self.token_path.parent)
+        try:
+            with os.fdopen(fd, "w") as fh:      # mkstemp creates it 0600
+                fh.write(json.dumps(token, indent=2))
+            os.replace(tmp, self.token_path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
         self.token_path.chmod(0o600)
 
         # Under sudo (the privileged-port login path) this file would be
@@ -164,6 +223,7 @@ class SchwabAuth:
         restore_sudo_ownership(self.token_path, self.token_path.parent)
 
         self._token = token
+        self._refresh_failed = None
 
     def status(self) -> dict:
         """Authentication state, safe to print. No secret material."""
@@ -285,15 +345,18 @@ class SchwabAuth:
         if not token or "refresh_token" not in token:
             raise NotAuthenticated("no refresh token on disk; run `python -m gexdash.providers.schwab login`")
 
-        resp = httpx.post(
-            TOKEN_URL,
-            headers={
-                "Authorization": self._basic_header(),
-                "Content-Type": "application/x-www-form-urlencoded",
-            },
-            data={"grant_type": "refresh_token", "refresh_token": token["refresh_token"]},
-            timeout=30,
-        )
+        try:
+            resp = httpx.post(
+                TOKEN_URL,
+                headers={
+                    "Authorization": self._basic_header(),
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                data={"grant_type": "refresh_token", "refresh_token": token["refresh_token"]},
+                timeout=30,
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"token refresh failed: {type(exc).__name__}: {exc}") from exc
         if resp.status_code != 200:
             age = ""
             issued = (token or {}).get("refresh_issued_at")
@@ -336,8 +399,39 @@ class SchwabAuth:
             )
 
         if time.time() >= token.get("expires_at", 0):
-            token = self.refresh()
+            token = self._refresh_once(lambda t: time.time() >= t.get("expires_at", 0))
         return token["access_token"]
+
+    def refresh_rejected(self, rejected: str) -> str:
+        """A new access token after Schwab answered 401 to ``rejected``.
+
+        Refreshed once however many threads were turned away with the same
+        token: the ones that waited get the token the first one fetched.
+        """
+        return self._refresh_once(lambda t: t.get("access_token") == rejected)["access_token"]
+
+    def _refresh_once(self, still_needed) -> dict:
+        """Refresh under the lock if ``still_needed(token)`` is still true
+        once it is held, and return the token.
+
+        A refresh that failed in the last :data:`REFRESH_FAILURE_HOLD`
+        seconds, with the same refresh token, fails again without a request.
+        """
+        with self._refresh_lock:
+            token = self._load()
+            if not token:
+                raise NotAuthenticated("not logged in; run `python -m gexdash.providers.schwab login`")
+            if not still_needed(token):
+                return token                 # another thread refreshed while this one waited
+            failed = self._refresh_failed
+            if (failed is not None and failed[1] == token.get("refresh_token")
+                    and time.monotonic() - failed[0] < self.REFRESH_FAILURE_HOLD):
+                raise type(failed[2])(str(failed[2]))
+            try:
+                return self.refresh()
+            except ProviderError as exc:
+                self._refresh_failed = (time.monotonic(), token.get("refresh_token"), exc)
+                raise
 
 
 class SchwabProvider:
@@ -355,29 +449,37 @@ class SchwabProvider:
     def __init__(self, auth: SchwabAuth | None = None, timeout: float = 30.0) -> None:
         self.auth = auth or SchwabAuth()
         self._client = httpx.Client(timeout=timeout)
-        self._warned_futures: set[str] = set()
 
     def _get(self, path: str, params: dict) -> dict:
         """GET a market-data path with the bearer token, as parsed JSON.
 
-        A 401 refreshes the token and retries once; any other non-200 raises
-        :class:`ProviderError` with the start of the response body.
+        A 401 refreshes the token (once across threads, see
+        :meth:`SchwabAuth.refresh_rejected`) and retries once. Any other
+        non-200, a network error or a body that is not JSON raises
+        :class:`ProviderError`; a login problem raises
+        :class:`NotAuthenticated`, a subclass of it.
         """
-        resp = self._client.get(
-            f"{BASE_URL}{path}",
-            params=params,
-            headers={"Authorization": f"Bearer {self.auth.access_token()}"},
-        )
-        if resp.status_code == 401:
-            self.auth.refresh()
+        try:
+            token = self.auth.access_token()
             resp = self._client.get(
-                f"{BASE_URL}{path}",
-                params=params,
-                headers={"Authorization": f"Bearer {self.auth.access_token()}"},
+                f"{BASE_URL}{path}", params=params, headers={"Authorization": f"Bearer {token}"},
             )
+            if resp.status_code == 401:
+                token = self.auth.refresh_rejected(token)
+                resp = self._client.get(
+                    f"{BASE_URL}{path}", params=params, headers={"Authorization": f"Bearer {token}"},
+                )
+        except httpx.HTTPError as exc:
+            # A timeout or a dropped connection is a provider failure like any
+            # other: callers catch ProviderError, and an httpx error escaping
+            # them failed whole requests with a 500.
+            raise ProviderError(f"GET {path} failed: {type(exc).__name__}: {exc}") from exc
         if resp.status_code != 200:
             raise ProviderError(f"GET {path} failed [{resp.status_code}]: {resp.text[:400]}")
-        return resp.json()
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise ProviderError(f"GET {path} returned something that is not JSON: {resp.text[:200]!r}") from exc
 
     # ------------------------------------------------------------------
 
@@ -388,7 +490,7 @@ class SchwabProvider:
         back, or when the price falls outside the instrument's plausible band.
         """
         data = self._get("/quotes", {"symbols": instrument.quote_symbol})
-        node = data.get(instrument.quote_symbol)
+        node = _quote_node(data, instrument.quote_symbol)
         if not node:
             raise ProviderError(f"no quote returned for {instrument.quote_symbol}")
         quote = node.get("quote", {})
@@ -402,11 +504,12 @@ class SchwabProvider:
     def get_quotes(self, symbols: list[str]) -> dict[str, dict]:
         """Last, open, high and low for a batch of symbols in one /quotes call.
 
-        Keyed as asked. A symbol Schwab does not carry, or one with no usable
-        last price, is left out rather than raised: callers fall back per
-        symbol. ``time`` is the last trade's time (UTC, ISO), else the
-        quote's. Note Schwab's ``closePrice`` is not returned: after the
-        session it is that day's close, not the previous one.
+        Keyed as asked, a futures root included (Schwab answers ``/ES`` as
+        ``/ESH27``; see :func:`_quote_node`). A symbol Schwab does not carry,
+        or one with no usable last price, is left out rather than raised:
+        callers fall back per symbol. ``time`` is the last trade's time (UTC,
+        ISO), else the quote's. Note Schwab's ``closePrice`` is not returned:
+        after the session it is that day's close, not the previous one.
 
         Checked on 2026-11-28: the VIX family (``$VIX``, ``$VIX1D``,
         ``$VIX9D``, ``$VIX3M``, ``$VIX6M``, ``$VIX1Y``, ``$VIXMO``) resolves.
@@ -415,8 +518,8 @@ class SchwabProvider:
         data = self._get("/quotes", {"symbols": ",".join(symbols)})
         out: dict[str, dict] = {}
         for symbol in symbols:
-            node = data.get(symbol)
-            if not isinstance(node, dict):
+            node = _quote_node(data, symbol)
+            if node is None:
                 continue
             quote = node.get("quote", {})
             last = _clean(quote.get("lastPrice")) or _clean(quote.get("mark"))
@@ -441,29 +544,23 @@ class SchwabProvider:
         applies the exact window later. Oversized responses are split by date
         and merged (:meth:`_fetch_chain_span`) rather than truncated by
         strike. Spot is the chain's own underlying price, checked against the
-        plausible band, and OI is dated to the previous session. Futures
-        roots are attempted but unverified; a warning is logged once each.
-        """
-        if instrument.is_future and instrument.key not in self._warned_futures:
-            # Logged once per instrument per process, not printed per call.
-            # A cache miss or a failed futures fetch (which CachedProvider
-            # catches and retries next request) would otherwise repeat this
-            # on every tick of an SSE stream.
-            self._warned_futures.add(instrument.key)
-            log.warning(
-                "Requesting a futures chain (%s) from Schwab. This path is UNVERIFIED: "
-                "Schwab's chains endpoint documents equity and index options, and %s is a "
-                "continuous-contract alias rather than a dated contract. If this fails, use a "
-                "dated root or a CME-carrying provider.",
-                instrument.key,
-                instrument.chain_symbol,
-            )
+        plausible band, and OI is dated to the previous session.
 
+        Futures are refused: Schwab answers ``/ES`` and ``/NQ``, and their
+        dated contracts, with a 400 (checked 2026-12-20), though their quotes
+        and price history work. That 400 is reported as such rather than as
+        Schwab's bare "Check Param Values".
+        """
         today = exchange_today()
         span_days = int(max_dte) + 1 if max_dte is not None else 400
-        data = self._fetch_chain_span(
-            instrument, today, date.fromordinal(today.toordinal() + span_days)
-        )
+        try:
+            data = self._fetch_chain_span(
+                instrument, today, date.fromordinal(today.toordinal() + span_days)
+            )
+        except ProviderError as exc:
+            if instrument.is_future and "[400]" in str(exc):
+                raise ProviderError(_FUTURES_CHAIN_REFUSED.format(symbol=instrument.chain_symbol)) from exc
+            raise
         if data.get("status") == "FAILED":
             raise ProviderError(f"chain request failed for {instrument.chain_symbol}: {data}")
 
@@ -591,6 +688,8 @@ class SchwabProvider:
 
         try:
             data = self._get("/pricehistory", params)
+        except NotAuthenticated:
+            raise                       # callers stop asking: no other symbol will load either
         except ProviderError as exc:
             raise PriceHistoryUnavailable(str(exc)) from None
 

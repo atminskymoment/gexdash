@@ -1,0 +1,14 @@
+# Only pyproject.toml, README.md, LICENSE and gexdash/ go into the image.
+# .env never does: compose passes its settings in at run time.
+.git
+.github
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.venv
+*.db
+tests
+docs
+TODO.md

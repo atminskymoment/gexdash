@@ -24,6 +24,8 @@ _NEUTRALISED = (
     "SCHWAB_APP_SECRET",
     "SCHWAB_CALLBACK_URL",
     "GEXDASH_EXERCISE_OVERRIDES",
+    # Postgres only where a test asks for it (test_pgstore.py).
+    "GEXDASH_DATABASE_URL",
 )
 
 
@@ -38,7 +40,10 @@ def isolated_environment(monkeypatch, tmp_path):
     # in the developer's real ~/.gexdash. Modules that bound it at import
     # time are handled by passing explicit paths in the tests themselves.
     monkeypatch.setenv("GEXDASH_HOME", str(tmp_path / "gexdash-home"))
+    from gexdash import db
+    db.reset()
     yield
+    db.reset()
 
 
 def pytest_report_header(config):

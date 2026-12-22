@@ -50,6 +50,9 @@ const vix = {
   hover: null,       // index chart: bar under the pointer, or null for the last
   geom: null,        // index chart geometry, for the crosshair
   seq: 0,            // drops a response that a newer request overtook
+  busyDone: null,    // ends the dim of the index load the reader last asked for (uiBusy)
+  tsFailed: null,    // note: a timed refresh of the term structure failed, or null
+  ixFailed: null,    // note: a timed refresh of the index chart failed, or null
 };
 
 /* ---------------------------------------------------------- pure helpers */
@@ -168,31 +171,61 @@ async function vixFetch(url) {
 
 /** Both charts. The server caches CBOE's files and the quotes, so a refresh
  *  is cheap; what changes intraday is the live index lines and candle. */
-async function loadVix() {
-  await Promise.all([loadVixTerm(), loadVixIndex()]);
+async function loadVix({ background = false } = {}) {
+  await Promise.all([loadVixTerm({ background }), loadVixIndex({ background })]);
 }
 
-async function loadVixTerm() {
-  try { vix.ts = await vixFetch("/api/vix/term-structure"); }
-  catch (err) { vix.ts = { available: false, reason: err.message }; }
+/** A timed refresh (`background`) that fails keeps the chart on screen and
+ *  says so under it; one the reader asked for shows the failure. */
+async function loadVixTerm({ background = false } = {}) {
+  let body;
+  try { body = await vixFetch("/api/vix/term-structure"); }
+  catch (err) { body = { available: false, reason: err.message }; }
+  if (background && !body.available && vix.ts?.available) {
+    vix.tsFailed = vixFailedNote(body.reason, vix.ts.fetchedAt);
+  } else {
+    vix.ts = { ...body, fetchedAt: Date.now() };
+    vix.tsFailed = null;
+  }
   if (state.view === "vix") renderVixTerm();
 }
 
-async function loadVixIndex() {
+/** The index chart for vix.symbol and vix.range. A load the reader asked for
+ *  (a symbol or range tab) dims the chart only if it is slow (uiBusy); a
+ *  timed refresh never dims it, and if it fails the chart stays. */
+async function loadVixIndex({ background = false } = {}) {
   const seq = ++vix.seq;
-  $("vix-ix-chart").classList.add("stale");
+  const want = { symbol: vix.symbol, range: vix.range };
+  // A newer load of either kind finishes this one's dim.
+  if (!background) vix.busyDone = uiBusy($("vix-ix-chart"));
   let body;
-  try { body = await vixFetch(`/api/vix/index?${new URLSearchParams({ symbol: vix.symbol, range: vix.range })}`); }
+  try { body = await vixFetch(`/api/vix/index?${new URLSearchParams(want)}`); }
   catch (err) { body = { available: false, reason: err.message }; }
   if (seq !== vix.seq) return;    // a newer symbol or range is on its way
-  vix.ix = body;
-  $("vix-ix-chart").classList.remove("stale");
+  vix.busyDone?.();
+  vix.busyDone = null;
+  const showing = vix.ix?.available && vix.ix.symbol === want.symbol && vix.ix.range === want.range;
+  if (background && !body.available && showing) {
+    vix.ixFailed = vixFailedNote(body.reason, vix.ix.fetchedAt);
+  } else {
+    vix.ix = { ...body, fetchedAt: Date.now() };
+    vix.ixFailed = null;
+  }
   if (state.view === "vix") renderVixIndex();
+}
+
+/** The note under a chart whose timed refresh failed. */
+function vixFailedNote(reason, fetchedAt) {
+  const at = (ms) => { const t = new Date(ms); return `${tzStamp(t)} ${tzTag(t)}`; };
+  return `The refresh at ${at(Date.now())} failed (${reason || "no reason given"}); ` +
+    `this is the chart from ${at(fetchedAt)}.`;
 }
 
 function startVixTimer() {
   stopVixTimer();
-  vix.timer = setInterval(() => { if (state.view === "vix" && !document.hidden && !mktPaused()) loadVix(); }, VIX_TICK_MS);
+  vix.timer = setInterval(() => {
+    if (state.view === "vix" && !document.hidden && !mktPaused()) loadVix({ background: true });
+  }, VIX_TICK_MS);
 }
 
 function stopVixTimer() {
@@ -239,7 +272,7 @@ function renderVixTerm() {
   $("vix-ts-sub").textContent =
     `Futures: CBOE end-of-day files (last trade, or settlement where none). ` +
     `Index lines: ${live.length ? vixAsOf(live[0]) : "CBOE daily close"}. HV: S&P 500, CBOE close.`;
-  $("vix-ts-notes").innerHTML = (d.notes || []).map((n) => `<div>${esc(n)}</div>`).join("");
+  $("vix-ts-notes").innerHTML = [vix.tsFailed, ...(d.notes || [])].filter(Boolean).map((n) => `<div>${esc(n)}</div>`).join("");
 
   const n = d.contracts.length;
   const W = Math.max(host.clientWidth || 640, 360);
@@ -493,7 +526,8 @@ function renderVixIndex() {
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(d.label)}, daily">${parts.join("")}</svg>`;
   vix.geom = { padL, innerW, bw, n, pTop, pBot, rTop, rBot, right };
   vixIndexLegend(vix.hover);
-  $("vix-ix-notes").innerHTML = [`Source: ${esc(d.source)}. History from ${esc(VIX_DAY_FMT.format(vixDate(d.history.first)))}; ` +
+  $("vix-ix-notes").innerHTML = [...(vix.ixFailed ? [esc(vix.ixFailed)] : []),
+    `Source: ${esc(d.source)}. History from ${esc(VIX_DAY_FMT.format(vixDate(d.history.first)))}; ` +
     `RSI and the 200-week average are computed over all of it.`, ...(d.notes || []).map(esc)].map((t) => `<div>${t}</div>`).join("");
 }
 

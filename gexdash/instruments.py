@@ -147,7 +147,7 @@ SPY = Instrument(
     plausible_spot=(100, 5000),
 )
 
-#: UNVERIFIED AGAINST SCHWAB — see the note on the futures instruments below.
+#: CHECKED AGAINST SCHWAB — see the note on the futures instruments below.
 #:
 #: SYMBOL WARNING: bare ``ES`` on Schwab is **Eversource Energy**, a NYSE
 #: utility. It returns a perfectly valid option chain. ``plausible_spot``
@@ -207,14 +207,15 @@ QQQ = Instrument(
     plausible_spot=(100, 5000),
 )
 
-#: UNVERIFIED AGAINST SCHWAB. The exposure maths for the futures instruments
-#: (Black-76, futures price as the underlying) is tested, but only against the
-#: mock provider. ``/ES`` and ``/NQ`` are continuous-contract aliases rather
-#: than tradeable contracts, and Schwab's chains endpoint documents equity and
-#: index options — futures-options coverage there is undocumented. If they do
-#: not resolve, use a dated root or route the futures legs to a CME-carrying
-#: provider; the two-method provider interface takes one new class. Note
-#: futures carry no OPRA fees; CME has its own entitlements.
+#: CHECKED AGAINST SCHWAB on 2026-12-20, with the futures market open:
+#: ``/quotes`` and ``/pricehistory`` serve ``/ES`` and ``/NQ`` in real time,
+#: answered as the active contract (``/ESH27``, ``/NQH27``); ``/chains``
+#: refuses both with a 400, and the dated contracts too. So the price paths
+#: work and the exposure maths for the futures instruments (Black-76, futures
+#: price as the underlying) is tested only against the mock provider. To
+#: chart ES or NQ exposure from real chains, route the futures legs to a
+#: CME-carrying provider; the two-method provider interface takes one new
+#: class. Note futures carry no OPRA fees; CME has its own entitlements.
 #: EXERCISE: American, same rule as ES — CME quarterly and serial options on
 #: E-mini Nasdaq-100 futures are American-style, weeklies and EOM are
 #: European.
